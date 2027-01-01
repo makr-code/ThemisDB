@@ -121,6 +121,7 @@ class VectorIndexManager;
 class RocksDBWrapper {
     class OperationGuard;
     class ScopedVectorWriteGuard;
+    struct ScopedVectorWriteCapability;
 
 public:
     /**
@@ -921,6 +922,8 @@ public:
         /** @brief Stage a graph-key deletion through the acquired capability. */
         bool delGraph(std::string_view key);
         void releaseGraphWriteCapability() noexcept;
+        bool acquireScopedVectorWriteCapability(
+            const ScopedVectorWriteGuard& guard);
         void registerCommitPublication(
             CommitPublicationCallback commit_callback,
             CommitPublicationCallback abort_callback);
@@ -938,7 +941,7 @@ public:
         bool rejected_scoped_vector_write_ = false;
         bool graph_writer_ = false;
         std::unique_ptr<std::unique_lock<std::mutex>> graph_write_lock_;
-        const ScopedVectorWriteGuard* scoped_vector_writer_ = nullptr;
+        std::shared_ptr<ScopedVectorWriteCapability> scoped_vector_capability_;
         std::vector<std::string> mutation_keys_;
         // Last staged state for secondary-index visibility and conflict checks.
         std::unordered_map<std::string, std::optional<std::vector<uint8_t>>> staged_values_;
@@ -1401,6 +1404,14 @@ private:
      * for the exact vector prefix, descriptor key and generation key captured
      * at initialization.
      */
+    struct ScopedVectorWriteCapability {
+        RocksDBWrapper* db = nullptr;
+        std::string vector_prefix;
+        std::string manifest_key;
+        std::string generation_key;
+        std::atomic<bool> alive{true};
+    };
+
     class ScopedVectorWriteGuard {
     public:
         ~ScopedVectorWriteGuard();
@@ -1411,11 +1422,14 @@ private:
         ScopedVectorWriteGuard(RocksDBWrapper& db, std::string vector_prefix,
                                std::string manifest_key, std::string generation_key);
         [[nodiscard]] bool ownsKey(std::string_view key) const noexcept;
+        [[nodiscard]] std::shared_ptr<ScopedVectorWriteCapability>
+        capability() const noexcept;
 
         RocksDBWrapper* db_;
         std::string vector_prefix_;
         std::string manifest_key_;
         std::string generation_key_;
+        std::shared_ptr<ScopedVectorWriteCapability> capability_;
         friend class RocksDBWrapper;
         friend class WriteBatchWrapper;
         friend class VectorIndexManager;
@@ -1441,6 +1455,9 @@ private:
         const std::vector<uint8_t>& manifest_value);
     [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
         std::string_view key, const ScopedVectorWriteGuard* guard) const;
+    [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
+        std::string_view key,
+        const std::shared_ptr<ScopedVectorWriteCapability>& capability) const;
     void releaseScopedVectorWriteGuard(const std::string& manifest_key) noexcept;
     static bool isScopedVectorStorageKey(std::string_view key) noexcept;
 

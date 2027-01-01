@@ -6,10 +6,11 @@ The graph-v2 agent owns the in-progress exact graph read changes in
 `graph_index.*` and `GRAPH_V2_BOUNDARY_PLAN.md`. The transaction/vector agent
 owns `CROSS_DOMAIN_TX_VECTOR_01_PLAN.md`.
 
-At this checkpoint `TransactionManager::Transaction::addVector`,
-`updateVector`, and `removeVector` still fail closed before staging. Therefore
-the cross-domain transaction write/restart acceptance case remains blocked on
-commit-aware scoped-vector staging and post-commit cache/HNSW publication.
+The transaction/vector stream is now source-complete:
+`TransactionManager::Transaction::addVector`, `updateVector`, and `removeVector`
+stage through strict scoped managers, and vector publication follows a confirmed
+RocksDB outcome. This read stream consumes those APIs without duplicating the
+publication implementation.
 
 ## Bounded read implementation
 
@@ -19,9 +20,22 @@ commit-aware scoped-vector staging and post-commit cache/HNSW publication.
    composing checked relational, exact scoped-vector, and bounded graph reads.
 3. Publish a query-module MCP host endpoint with typed failures and no
    owner/tenant field accepted from the client.
-4. Test real RocksDB host reads, restart, cross-tenant denial, missing provider,
-   and corrupt storage. Use separate existing write APIs in the fixture only;
-   do not claim transaction-publication coverage.
-5. Once `CROSS_DOMAIN_TX_VECTOR_01` lands, extend the same E2E once to perform
-   entity+graph+vector in one managed transaction and verify commit/restart.
+4. Test one managed entity+graph+vector transaction, host read/restart,
+   cross-tenant denial, missing provider and corrupt storage.
+5. Keep transaction publication owned by `CROSS_DOMAIN_TX_VECTOR_01`; add no
+   read fallback, endpoint alias or second publication path.
+
+## Verification
+
+- Isolated MCP/WebSocket-enabled Debug configure completed.
+- `module_query_test_cross_domain_read_e2e_focused` linked.
+- `CrossDomainReadE2EFocusedTests` passed 4/4 in 9.75 s, covering atomic
+  write/read/restart, denial, missing provider, owner rejection and corruption.
+- The transaction-agent target built, but its
+  `CrossDomainCommitVectorFocusedTests` ran 4 cases with 2 failures:
+  `CommitPublishesOneAtomicCrossDomainSlice` rejects an edge fixture lacking the
+  now-required exact edge identity field, and
+  `CommitFailureDoesNotPublishVector` observes the injected commit as successful.
+  The write-agent must correct or resolve those exact fixture/fault outcomes;
+  this stream does not duplicate that implementation.
 

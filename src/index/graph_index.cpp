@@ -606,7 +606,8 @@ GraphIndexManager::readEdgeDocument(
 			 value.find(':') == std::string_view::npos) &&
 			!hasGraphIdControlCharacter(value);
 	};
-	if (!validComponent(edgeId) || !validComponent(graphId)) {
+	if (!validComponent(edgeId) ||
+		(!graphId.empty() && !validComponent(graphId))) {
 		return {
 			Status::Error(
 				"readEdgeDocument(graph): invalid graph scope or edge ID"),
@@ -620,11 +621,9 @@ GraphIndexManager::readEdgeDocument(
 		};
 	}
 	const std::string key =
-		storage_mode_ == StorageMode::FreshV2
+		storage_mode_ == StorageMode::FreshV2 || graphId.empty()
 			? edgeKey_(edgeId)
-			: (graphId == "default"
-				? edgeKey_(edgeId)
-				: "edge:" + std::string(graphId) + ":" + std::string(edgeId));
+			: "edge:" + std::string(graphId) + ":" + std::string(edgeId);
 	const auto read = db_.get(key);
 	if (!read) {
 		return {

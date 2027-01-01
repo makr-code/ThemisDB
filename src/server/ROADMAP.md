@@ -142,6 +142,17 @@ The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL 
   required for closure; this remains focused evidence, not sustained-load or
   deployment qualification.
 
+- [~] **SVR-MCP-CROSS-READ-01: Publish canonical all-or-error
+  relational/vector/graph reads** (Target: v2.5.0). The host owns one
+  `CrossDomainReadOperation` and registers `cross_domain_read` once with MCP.
+  The endpoint uses only authenticated principal/tenant/credential context and
+  exact collection grants; rejects client identity/owner fields; resolves only
+  the exact configured scoped vector binding; and hydrates graph topology
+  through the canonical bounded graph operation. Relational, vector and graph
+  values are published together or not at all. The isolated MCP-enabled
+  real-RocksDB host CTest passed 4/4 with restart and failure coverage;
+  production-ingress evidence remains required before closure.
+
 On 2026-12-08, `themis_server` began constructing one process-shared
 `LoRAOrchestrator`, registering it with the lightweight LoRA factory and
 attaching the existing `LoRAApiHandler` to `HttpServer`. `/api/v1/llm/lora/*`

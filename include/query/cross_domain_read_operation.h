@@ -68,6 +68,7 @@ enum class CrossDomainReadErrorCode {
   forbidden,
   authorization_stale,
   provider_unavailable,
+  provider_temporarily_unavailable,
   not_found,
   cancelled,
   deadline_exceeded,

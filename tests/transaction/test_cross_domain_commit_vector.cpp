@@ -69,7 +69,7 @@ protected:
         graph_.reset();
         secondary_.reset();
         if (db_) {
-            db_->close();
+            (void)db_->close();
             db_.reset();
         }
     }
@@ -106,7 +106,7 @@ protected:
 
 TEST_F(CrossDomainCommitVectorTest, CommitPublishesOneAtomicCrossDomainSlice) {
     ASSERT_TRUE(secondary_->createIndex("users", "email").ok);
-    const auto id = manager_->beginTransaction();
+    const auto id = manager_->beginTransaction("tenant-a");
     auto transaction = manager_->getTransaction(id);
     ASSERT_NE(transaction, nullptr);
 
@@ -119,6 +119,7 @@ TEST_F(CrossDomainCommitVectorTest, CommitPublishesOneAtomicCrossDomainSlice) {
     ASSERT_TRUE(transaction->putNode(nodeA).ok);
     ASSERT_TRUE(transaction->putNode(nodeB).ok);
     BaseEntity edge("edge-1");
+    edge.setField("id", std::string("edge-1"));
     edge.setField("_from", std::string("node-a"));
     edge.setField("_to", std::string("node-b"));
     ASSERT_TRUE(transaction->addEdge(edge).ok);
@@ -129,9 +130,14 @@ TEST_F(CrossDomainCommitVectorTest, CommitPublishesOneAtomicCrossDomainSlice) {
 
     ASSERT_TRUE(manager_->commitTransaction(id).ok);
     EXPECT_EQ(search().second.size(), 1U);
-    const auto [indexStatus, indexed] =
-        secondary_->scanKeysEqual("users", "email", "user@example.test");
-    EXPECT_TRUE(indexStatus.ok);
+    std::vector<std::string> indexed;
+    const auto indexScan = db_->scanPrefix(
+        "idx:tenant:tenant-a:users:email:",
+        [&indexed](std::string_view, std::string_view value) {
+            indexed.emplace_back(value);
+            return true;
+        });
+    ASSERT_TRUE(indexScan);
     EXPECT_EQ(indexed, (std::vector<std::string>{"user-1"}));
     EXPECT_TRUE(graph_->readNodeDocument("node-a").has_value());
     EXPECT_TRUE(graph_->readEdgeDocument("edge-1").has_value());
@@ -145,7 +151,7 @@ TEST_F(CrossDomainCommitVectorTest, CommitPublishesOneAtomicCrossDomainSlice) {
 }
 
 TEST_F(CrossDomainCommitVectorTest, RollbackLeavesStorageAndCacheUnchanged) {
-    const auto id = manager_->beginTransaction();
+    const auto id = manager_->beginTransaction("tenant-a");
     auto transaction = manager_->getTransaction(id);
     ASSERT_NE(transaction, nullptr);
     ASSERT_TRUE(transaction->addVector(
@@ -160,7 +166,7 @@ TEST_F(CrossDomainCommitVectorTest, RollbackLeavesStorageAndCacheUnchanged) {
 }
 
 TEST_F(CrossDomainCommitVectorTest, CommitFailureDoesNotPublishVector) {
-    const auto id = manager_->beginTransaction();
+    const auto id = manager_->beginTransaction("tenant-a");
     auto transaction = manager_->getTransaction(id);
     ASSERT_NE(transaction, nullptr);
     ASSERT_TRUE(transaction->addVector(
@@ -174,6 +180,143 @@ TEST_F(CrossDomainCommitVectorTest, CommitFailureDoesNotPublishVector) {
     close();
     reopen();
     EXPECT_TRUE(search().second.empty());
+}
+
+TEST_F(CrossDomainCommitVectorTest, SavepointRollbackDiscardsPublication) {
+    const auto id = manager_->beginTransaction("tenant-a");
+    auto transaction = manager_->getTransaction(id);
+    ASSERT_NE(transaction, nullptr);
+    ASSERT_TRUE(transaction->createSavepoint("vector-savepoint").ok);
+    ASSERT_TRUE(transaction->addVector(
+        ownedVector("savepoint-vector", {1.0F, 0.0F, 0.0F})).ok);
+    ASSERT_FALSE(search().first.ok);
+    ASSERT_TRUE(transaction->rollbackToSavepoint("vector-savepoint").ok);
+    EXPECT_TRUE(search().first.ok);
+    ASSERT_TRUE(manager_->commitTransaction(id).ok);
+    EXPECT_TRUE(search().second.empty());
+    close();
+    reopen();
+    EXPECT_TRUE(search().second.empty());
+}
+
+TEST_F(CrossDomainCommitVectorTest, TenantScopeMismatchFailsBeforeStaging) {
+    const auto globalId = manager_->beginTransaction();
+    auto global = manager_->getTransaction(globalId);
+    ASSERT_NE(global, nullptr);
+    EXPECT_FALSE(global->addVector(
+        ownedVector("global-vector", {1.0F, 0.0F, 0.0F})).ok);
+    EXPECT_TRUE(manager_->commitTransaction(globalId).ok);
+
+    const auto otherId = manager_->beginTransaction("tenant-b");
+    auto other = manager_->getTransaction(otherId);
+    ASSERT_NE(other, nullptr);
+    EXPECT_FALSE(other->addVector(
+        ownedVector("other-tenant-vector", {1.0F, 0.0F, 0.0F})).ok);
+    EXPECT_TRUE(manager_->commitTransaction(otherId).ok);
+    EXPECT_TRUE(search().second.empty());
+}
+
+TEST_F(CrossDomainCommitVectorTest, RecordStageFailureLeavesNoPartialVector) {
+    vector_->failNextTestTransactionStage(
+        VectorIndexManager::TestTransactionStage::Record);
+    const auto id = manager_->beginTransaction("tenant-a");
+    auto transaction = manager_->getTransaction(id);
+    ASSERT_NE(transaction, nullptr);
+    const auto staged = transaction->addVector(
+        ownedVector("record-failure", {1.0F, 0.0F, 0.0F}));
+    EXPECT_FALSE(staged.ok);
+    EXPECT_TRUE(manager_->commitTransaction(id).ok);
+    EXPECT_TRUE(search().second.empty());
+}
+
+TEST_F(CrossDomainCommitVectorTest, GenerationStageFailureAutoRollsBack) {
+    vector_->failNextTestTransactionStage(
+        VectorIndexManager::TestTransactionStage::Generation);
+    const auto id = manager_->beginTransaction("tenant-a");
+    auto transaction = manager_->getTransaction(id);
+    ASSERT_NE(transaction, nullptr);
+    BaseEntity entity("rollback-entity");
+    entity.setField("value", std::string("must-roll-back"));
+    ASSERT_TRUE(transaction->putEntity("users", entity).ok);
+    const auto staged = transaction->addVector(
+        ownedVector("generation-failure", {1.0F, 0.0F, 0.0F}));
+    ASSERT_FALSE(staged.ok);
+    EXPECT_EQ(staged.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(manager_->commitTransaction(id).ok);
+    EXPECT_TRUE(search().second.empty());
+    const auto read = db_->get(
+        "rel:tenant:tenant-a:users:rollback-entity");
+    ASSERT_TRUE(read);
+    EXPECT_FALSE(read.value().has_value());
+}
+
+TEST_F(CrossDomainCommitVectorTest, ManifestStageFailureAutoRollsBackUpdate) {
+    const auto seedId = manager_->beginTransaction("tenant-a");
+    auto seed = manager_->getTransaction(seedId);
+    ASSERT_NE(seed, nullptr);
+    ASSERT_TRUE(seed->addVector(
+        ownedVector("manifest-update", {1.0F, 0.0F, 0.0F})).ok);
+    ASSERT_TRUE(manager_->commitTransaction(seedId).ok);
+
+    vector_->failNextTestTransactionStage(
+        VectorIndexManager::TestTransactionStage::Manifest);
+    const auto updateId = manager_->beginTransaction("tenant-a");
+    auto update = manager_->getTransaction(updateId);
+    ASSERT_NE(update, nullptr);
+    const auto staged = update->updateVector(
+        ownedVector("manifest-update", {0.0F, 1.0F, 0.0F}));
+    ASSERT_FALSE(staged.ok);
+    EXPECT_EQ(staged.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(manager_->commitTransaction(updateId).ok);
+    const auto persisted = search();
+    ASSERT_TRUE(persisted.first.ok);
+    ASSERT_EQ(persisted.second.size(), 1U);
+    EXPECT_EQ(persisted.second.front().pk, "manifest-update");
+}
+
+TEST_F(CrossDomainCommitVectorTest, CallbackRegistrationFailureAutoRollsBackRemove) {
+    const auto seedId = manager_->beginTransaction("tenant-a");
+    auto seed = manager_->getTransaction(seedId);
+    ASSERT_NE(seed, nullptr);
+    ASSERT_TRUE(seed->addVector(
+        ownedVector("callback-remove", {1.0F, 0.0F, 0.0F})).ok);
+    ASSERT_TRUE(manager_->commitTransaction(seedId).ok);
+
+    vector_->failNextTestTransactionStage(
+        VectorIndexManager::TestTransactionStage::PublicationRegistration);
+    const auto removeId = manager_->beginTransaction("tenant-a");
+    auto remove = manager_->getTransaction(removeId);
+    ASSERT_NE(remove, nullptr);
+    const auto staged = remove->removeVector("callback-remove");
+    ASSERT_FALSE(staged.ok);
+    EXPECT_EQ(staged.finalization_outcome,
+              TransactionManager::FinalizationOutcome::RolledBack);
+    EXPECT_FALSE(manager_->commitTransaction(removeId).ok);
+    const auto persisted = search();
+    ASSERT_TRUE(persisted.first.ok);
+    ASSERT_EQ(persisted.second.size(), 1U);
+    EXPECT_EQ(persisted.second.front().pk, "callback-remove");
+}
+
+TEST_F(CrossDomainCommitVectorTest, ManagerDestructionInvalidatesPendingPublication) {
+    manager_.reset();
+    vector_.reset();
+    auto local = std::make_unique<VectorIndexManager>(*db_);
+    const VectorNamespaceIdentity scope{"tenant-a", "documents"};
+    ASSERT_TRUE(local->initScoped(
+        scope, "documents", 3, VectorIndexManager::Metric::L2,
+        16, 100, 64, "", generationContract()).ok);
+    auto rawTransaction = db_->beginTransaction();
+    ASSERT_NE(rawTransaction, nullptr);
+    ASSERT_TRUE(local->addEntity(
+        ownedVector("lifetime-vector", {1.0F, 0.0F, 0.0F}),
+        *rawTransaction, "embedding", "tenant-a").ok);
+    local.reset();
+
+    EXPECT_FALSE(rawTransaction->commit());
+    EXPECT_TRUE(rawTransaction->rollbackWithStatus());
 }
 
 }  // namespace

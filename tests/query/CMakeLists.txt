@@ -20,26 +20,34 @@ themis_register_module_focused_test(
     TIMEOUT 120
     LABELS query mcp authorization limits focused)
 
-add_executable(module_query_test_cross_domain_read_e2e_focused
-    test_cross_domain_read_e2e.cpp)
-target_include_directories(module_query_test_cross_domain_read_e2e_focused PRIVATE
-    ${THEMIS_ROOT_DIR}/include
-    ${THEMIS_ROOT_DIR}/src
-    ${THEMIS_ROOT_DIR}/tests/server)
-target_link_libraries(module_query_test_cross_domain_read_e2e_focused PRIVATE
-    ${TEST_LIBS}
-    themis_core
-    spdlog::spdlog
-    Threads::Threads)
-target_compile_definitions(module_query_test_cross_domain_read_e2e_focused PRIVATE
-    THEMIS_TEST_BUILD=1)
-themis_register_module_focused_test(
-    MODULE query
-    NAME CrossDomainReadE2EFocusedTests
-    TARGET module_query_test_cross_domain_read_e2e_focused
-    TIER integration
-    TIMEOUT 120
-    LABELS query graph vector transaction rocksdb e2e focused)
+if(THEMIS_ENABLE_MCP AND TARGET themis_network)
+    set(_cross_domain_read_test_libs ${TEST_LIBS})
+    list(REMOVE_ITEM _cross_domain_read_test_libs
+        GTest::gtest_main ${TEST_GMOCK_LIB})
+    add_executable(module_query_test_cross_domain_read_e2e_focused
+        test_cross_domain_read_e2e.cpp)
+    target_include_directories(module_query_test_cross_domain_read_e2e_focused PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+        ${THEMIS_ROOT_DIR}/src
+        ${THEMIS_ROOT_DIR}/tests/server)
+    target_link_libraries(module_query_test_cross_domain_read_e2e_focused PRIVATE
+        ${_cross_domain_read_test_libs}
+        themis_core
+        themis_network
+        spdlog::spdlog
+        Threads::Threads)
+    target_compile_definitions(
+        module_query_test_cross_domain_read_e2e_focused PRIVATE
+        THEMIS_TEST_BUILD=1
+        THEMIS_ENABLE_MCP=1)
+    themis_register_module_focused_test(
+        MODULE query
+        NAME CrossDomainReadE2EFocusedTests
+        TARGET module_query_test_cross_domain_read_e2e_focused
+        TIER integration
+        TIMEOUT 120
+        LABELS query graph vector transaction rocksdb e2e focused)
+endif()
 
 add_executable(module_query_test_query_engine_di_focused
     test_query_engine_di.cpp

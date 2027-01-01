@@ -84,6 +84,13 @@ presence does not establish feature parity, production readiness, or passing tes
 - [~] Focused legacy/FreshV2 graph tests are added, but this bounded slice does
   not claim QueryEngine traversal work/time budgets, tenant authorization,
   migration, or the broader HTTP graph release gates.
+- [~] The cross-domain host read composes this exact bounded traversal and node
+  hydration with the canonical relational and exact scoped-vector providers
+  under one authenticated collection grant. A graph/provider failure suppresses
+  the complete cross-domain publication. Fresh-v2 separator support still
+  coordinates with the graph-owned operation validation and no legacy fallback
+  is introduced by the host composition. The isolated host CTest passed graph
+  hydration and restart; broader transport evidence remains open.
 
 ## L0 Verification Status (2026-06-25) — **0 REAL GAPS**
 

@@ -31,6 +31,8 @@ namespace {
     return "CROSS_DOMAIN_READ_AUTHORIZATION_STALE";
   case CrossDomainReadErrorCode::provider_unavailable:
     return "CROSS_DOMAIN_PROVIDER_UNAVAILABLE";
+  case CrossDomainReadErrorCode::provider_temporarily_unavailable:
+    return "CROSS_DOMAIN_PROVIDER_TEMPORARILY_UNAVAILABLE";
   case CrossDomainReadErrorCode::not_found:
     return "CROSS_DOMAIN_RECORD_NOT_FOUND";
   case CrossDomainReadErrorCode::cancelled:

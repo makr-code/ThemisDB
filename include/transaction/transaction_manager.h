@@ -499,7 +499,7 @@ public:
             TransactionId& operation_id);
         
         // Vector
-        /// @brief Stages a transactional vector add.
+        /// @brief Stages a transactional vector add for commit-time publication.
         /// @param entity Entity to add.
         /// @param vectorField Vector field name.
         /// @return OK only after record and scoped metadata are staged.

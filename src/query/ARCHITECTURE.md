@@ -166,6 +166,16 @@ optional in the engine's execution paths; therefore MCP's global ingress
 authorization does not establish per-collection authorization for AQL or
 transpiled SQL/Cypher. See the [server API contract](../server/API.md#public-surfaces).
 
+The separately registered `cross_domain_read` MCP operation is not a QueryEngine
+fallback. `CrossDomainReadOperation` accepts middleware-issued principal,
+tenant and credential identity, one collection, and one primary key. It retains
+the canonical entity authorization publication lease while reading the exact
+relational row, the host registry's exact scoped-vector binding, and the
+authorized bounded graph traversal with hydrated node documents. It publishes
+one complete value only after every provider succeeds; no client owner or
+tenant, global vector manager, alternate graph scope, or partial-domain result
+is admitted.
+
 **Target:** A transport may consume an explicitly approved query capability
 without calling another transport or bypassing resource/access controls.
 See [ROADMAP.md](ROADMAP.md) and the

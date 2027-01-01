@@ -7,6 +7,7 @@
 #include "index/secondary_index.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include <algorithm>
 #include <filesystem>
 #include <chrono>
 

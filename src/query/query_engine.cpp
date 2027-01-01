@@ -7543,7 +7543,7 @@ QueryEngine::executeGeneralTraversal(
 
 			if (!edgeTypeFilter.empty()) {
 				const auto [readStatus, edgeBytes] =
-					graphIdx_->readEdgeDocument(adj.edgeId, adjacencyGraph);
+					graphIdx_->readEdgeDocument(adj.edgeId, adj.graphId);
 				if (!readStatus.ok) {
 					return Err<std::vector<TraversalResult>>(
 						ErrorCode::ERR_QUERY_EXECUTION_FAILED,

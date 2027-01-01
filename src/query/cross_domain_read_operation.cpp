@@ -34,9 +34,15 @@ entityFailure(const server::TenantEntityOperationService::Result &result) {
     return CrossDomainReadOutcome::failure(
         CrossDomainReadErrorCode::forbidden, result.message);
   case Failure::TenantUnavailable:
-  case Failure::TransactionFailure:
     return CrossDomainReadOutcome::failure(
         CrossDomainReadErrorCode::backend_failure, result.message);
+  case Failure::TransactionFailure:
+    return CrossDomainReadOutcome::failure(
+        result.message.find("malformed") != std::string::npos ||
+                result.message.find("corrupt") != std::string::npos
+            ? CrossDomainReadErrorCode::malformed_storage
+            : CrossDomainReadErrorCode::backend_failure,
+        result.message);
   case Failure::NotFound:
     return CrossDomainReadOutcome::failure(
         CrossDomainReadErrorCode::not_found, result.message);
@@ -106,7 +112,8 @@ CrossDomainReadOutcome::success(CrossDomainReadResult value) {
 CrossDomainReadOutcome
 CrossDomainReadOutcome::failure(CrossDomainReadErrorCode code,
                                 std::string message) {
-  return {std::nullopt, {code, std::move(message)}};
+  return {std::nullopt,
+          CrossDomainReadError{code, std::move(message)}};
 }
 
 bool CrossDomainReadOutcome::succeeded() const noexcept {
@@ -210,8 +217,23 @@ CrossDomainReadOutcome CrossDomainReadOperation::execute(
   const auto vector = vector_binding->manager->readVectorByPk(
       request.primary_key);
   if (!vector.first.ok) {
+    if (vector.first.failure_kind ==
+        VectorIndexManager::Status::FailureKind::publication_pending) {
+      return CrossDomainReadOutcome::failure(
+          CrossDomainReadErrorCode::provider_temporarily_unavailable,
+          "Exact scoped vector provider is awaiting a transaction decision");
+    }
+    if (vector.first.failure_kind !=
+        VectorIndexManager::Status::FailureKind::none &&
+        (vector.first.message.find("decode") != std::string::npos ||
+         vector.first.message.find("invalid") != std::string::npos ||
+         vector.first.message.find("malformed") != std::string::npos)) {
+      return CrossDomainReadOutcome::failure(
+          CrossDomainReadErrorCode::malformed_storage,
+          vector.first.message);
+    }
     return CrossDomainReadOutcome::failure(
-        CrossDomainReadErrorCode::malformed_storage,
+        CrossDomainReadErrorCode::backend_failure,
         vector.first.message);
   }
   if (!vector.second) {

@@ -1018,6 +1018,11 @@ const std::string& VectorIndexManager::hnswLabelPk_(size_t id) const {
 }
 
 VectorIndexManager::~VectorIndexManager() noexcept {
+	{
+		std::lock_guard<std::mutex> lifetimeLock(
+			publication_lifetime_->mutex);
+		publication_lifetime_->alive = false;
+	}
 	const auto reportFailure = [](const char* message) noexcept {
 		// Logger may be uninitialized, disabled or throw; stderr is best-effort
 		// evidence that an uncommitted in-memory batch cannot survive destruction.
@@ -5052,6 +5057,23 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 // MVCC Transaction Variants
 // ============================================================================
 
+#ifdef THEMIS_TEST_BUILD
+void VectorIndexManager::failNextTestTransactionStage(
+	TestTransactionStage stage) {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	++pending_test_transaction_stage_faults_[static_cast<size_t>(stage)];
+}
+
+bool VectorIndexManager::consumeTestTransactionStageFault(
+	TestTransactionStage stage) {
+	auto& pending =
+		pending_test_transaction_stage_faults_[static_cast<size_t>(stage)];
+	if (pending == 0) return false;
+	--pending;
+	return true;
+}
+#endif
+
 /**
  * @brief Rejects vector additions through an externally managed transaction.
  * @param[in] e Entity retained for API compatibility; not read.
@@ -5060,7 +5082,8 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
  * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
-                                                          std::string_view vectorField) {
+                                                          std::string_view vectorField,
+														  std::string_view transactionTenant) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (!txn.isActive()) {
 		return Status::Error("addEntity(mvcc): transaction is not active");
@@ -5070,6 +5093,14 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
 	if (hnsw_inconsistent_) return Status::Error("addEntity(mvcc): HNSW state is inconsistent");
 	if (objectName_.empty()) {
 		return Status::Error("addEntity(mvcc): manager is not initialized");
+	}
+	if (!scoped_namespace_) {
+		return Status::Error(
+			"addEntity(mvcc): transactional publication requires a strict scoped namespace");
+	}
+	if (transactionTenant != scoped_namespace_->tenant_id) {
+		return Status::Error(
+			"addEntity(mvcc): transaction tenant does not match the scoped vector namespace");
 	}
 	if (ann_backend_ || advanced_index_) {
 		return Status::Error("addEntity(mvcc): transactional alternative ANN publication is unsupported");
@@ -5150,7 +5181,10 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
 		manifestKey = makeScopedVectorManifestKey(
 			*scoped_namespace_, objectName_);
 		generationKey = makeScopedVectorGenerationKey(*manifestKey);
-		txn.scoped_vector_writer_ = scoped_write_guard_.get();
+		if (!txn.acquireScopedVectorWriteCapability(*scoped_write_guard_)) {
+			return Status::Error(
+				"addEntity(mvcc): cannot acquire scoped transaction capability");
+		}
 
 		const auto generation = txn.getForUpdateChecked(*generationKey);
 		if (!generation || !generation.value()) {
@@ -5209,6 +5243,14 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
 		nextContentSha256 = std::move(contentSha256);
 	}
 
+	if (
+#ifdef THEMIS_TEST_BUILD
+		consumeTestTransactionStageFault(TestTransactionStage::Record) ||
+#endif
+		false) {
+		return Status::Error(
+			"addEntity(mvcc): injected record staging failure");
+	}
 	if (auto staged = txn.putChecked(storageKey, serialized); !staged) {
 		return Status::Error(
 			"addEntity(mvcc): storage staging failed: " +
@@ -5220,6 +5262,13 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
 			*scoped_namespace_, objectName_, dim_,
 			scopedVectorMetricName(metric_), *nextEntryCount,
 			*nextContentSha256, scoped_generation_contract_);
+#ifdef THEMIS_TEST_BUILD
+		if (consumeTestTransactionStageFault(
+				TestTransactionStage::Generation)) {
+			return Status::StagedError(
+				"addEntity(mvcc): injected generation staging failure");
+		}
+#endif
 		const auto genStaged = txn.putChecked(
 			*generationKey, encodeScopedVectorGeneration(*nextGeneration));
 		if (!genStaged) {
@@ -5228,6 +5277,12 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
 				genStaged.error().message());
 		}
 		metadataStaged = true;
+#ifdef THEMIS_TEST_BUILD
+		if (consumeTestTransactionStageFault(TestTransactionStage::Manifest)) {
+			return Status::StagedError(
+				"addEntity(mvcc): injected manifest staging failure");
+		}
+#endif
 		const auto manifestStaged = txn.putChecked(
 			*manifestKey,
 			std::vector<uint8_t>(manifestValue.begin(), manifestValue.end()));
@@ -5238,15 +5293,32 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
 		}
 	}
 	(void)metadataStaged;
+	const auto publicationLifetime = publication_lifetime_;
 	try {
+#ifdef THEMIS_TEST_BUILD
+		if (consumeTestTransactionStageFault(
+				TestTransactionStage::PublicationRegistration)) {
+			throw std::runtime_error(
+				"injected publication registration failure");
+		}
+#endif
 		txn.registerCommitPublication(
-			[this, pk, vector = std::move(*vector), nextGeneration,
+			[publicationLifetime, manager = this, pk,
+			 vector = std::move(*vector), nextGeneration,
 			 nextEntryCount, nextContentSha256]() mutable {
-				publishCommittedTransactionMutation_(
+				std::lock_guard<std::mutex> lifetimeLock(
+					publicationLifetime->mutex);
+				if (!publicationLifetime->alive) return;
+				manager->publishCommittedTransactionMutation_(
 					std::move(pk), std::move(vector), nextGeneration,
 					nextEntryCount, nextContentSha256);
 			},
-			[this] { abortTransactionPublication_(); });
+			[publicationLifetime, manager = this] {
+				std::lock_guard<std::mutex> lifetimeLock(
+					publicationLifetime->mutex);
+				if (!publicationLifetime->alive) return;
+				manager->abortTransactionPublication_();
+			});
 		++pending_transaction_publications_;
 	} catch (const std::exception& ex) {
 		return Status::StagedError(
@@ -5264,8 +5336,9 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, Ro
  * @return Error with write_staged=false until commit-aware publication exists.
  */
 VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
-                                                             std::string_view vectorField) {
-	return addEntity(e, txn, vectorField);
+                                                             std::string_view vectorField,
+															 std::string_view transactionTenant) {
+	return addEntity(e, txn, vectorField, transactionTenant);
 }
 
 /**
@@ -5274,7 +5347,9 @@ VectorIndexManager::Status VectorIndexManager::updateEntity(const BaseEntity& e,
  * @param[in,out] txn External transaction; left unchanged.
  * @return Error with write_staged=false until commit-aware publication exists.
  */
-VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn) {
+VectorIndexManager::Status VectorIndexManager::removeByPk(
+	std::string_view pk, RocksDBWrapper::TransactionWrapper& txn,
+	std::string_view transactionTenant) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (!txn.isActive()) {
 		return Status::Error("removeByPk(mvcc): transaction is not active");
@@ -5282,6 +5357,14 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, R
 	if (cache_inconsistent_) return Status::Error("removeByPk(mvcc): vector cache is inconsistent");
 	if (ann_inconsistent_) return Status::Error("removeByPk(mvcc): ANN state is inconsistent");
 	if (hnsw_inconsistent_) return Status::Error("removeByPk(mvcc): HNSW state is inconsistent");
+	if (!scoped_namespace_) {
+		return Status::Error(
+			"removeByPk(mvcc): transactional publication requires a strict scoped namespace");
+	}
+	if (transactionTenant != scoped_namespace_->tenant_id) {
+		return Status::Error(
+			"removeByPk(mvcc): transaction tenant does not match the scoped vector namespace");
+	}
 	if (ann_backend_ || advanced_index_) {
 		return Status::Error("removeByPk(mvcc): transactional alternative ANN publication is unsupported");
 	}
@@ -5320,7 +5403,10 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, R
 		manifestKey = makeScopedVectorManifestKey(
 			*scoped_namespace_, objectName_);
 		generationKey = makeScopedVectorGenerationKey(*manifestKey);
-		txn.scoped_vector_writer_ = scoped_write_guard_.get();
+		if (!txn.acquireScopedVectorWriteCapability(*scoped_write_guard_)) {
+			return Status::Error(
+				"removeByPk(mvcc): cannot acquire scoped transaction capability");
+		}
 		const auto generation = txn.getForUpdateChecked(*generationKey);
 		if (!generation || !generation.value()) {
 			return Status::Error(
@@ -5376,6 +5462,14 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, R
 		nextContentSha256 = std::move(contentSha256);
 	}
 
+	if (
+#ifdef THEMIS_TEST_BUILD
+		consumeTestTransactionStageFault(TestTransactionStage::Record) ||
+#endif
+		false) {
+		return Status::Error(
+			"removeByPk(mvcc): injected record staging failure");
+	}
 	if (auto staged = txn.delChecked(storageKey); !staged) {
 		return Status::Error(
 			"removeByPk(mvcc): delete staging failed: " +
@@ -5386,6 +5480,13 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, R
 			*scoped_namespace_, objectName_, dim_,
 			scopedVectorMetricName(metric_), *nextEntryCount,
 			*nextContentSha256, scoped_generation_contract_);
+#ifdef THEMIS_TEST_BUILD
+		if (consumeTestTransactionStageFault(
+				TestTransactionStage::Generation)) {
+			return Status::StagedError(
+				"removeByPk(mvcc): injected generation staging failure");
+		}
+#endif
 		if (auto staged = txn.putChecked(
 				*generationKey,
 				encodeScopedVectorGeneration(*nextGeneration)); !staged) {
@@ -5393,6 +5494,12 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, R
 				"removeByPk(mvcc): generation staging failed: " +
 				staged.error().message());
 		}
+#ifdef THEMIS_TEST_BUILD
+		if (consumeTestTransactionStageFault(TestTransactionStage::Manifest)) {
+			return Status::StagedError(
+				"removeByPk(mvcc): injected manifest staging failure");
+		}
+#endif
 		if (auto staged = txn.putChecked(
 				*manifestKey,
 				std::vector<uint8_t>(
@@ -5402,15 +5509,32 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk, R
 				staged.error().message());
 		}
 	}
+	const auto publicationLifetime = publication_lifetime_;
 	try {
+#ifdef THEMIS_TEST_BUILD
+		if (consumeTestTransactionStageFault(
+				TestTransactionStage::PublicationRegistration)) {
+			throw std::runtime_error(
+				"injected publication registration failure");
+		}
+#endif
 		txn.registerCommitPublication(
-			[this, pk = std::string(pk), nextGeneration, nextEntryCount,
+			[publicationLifetime, manager = this, pk = std::string(pk),
+			 nextGeneration, nextEntryCount,
 			 nextContentSha256]() mutable {
-				publishCommittedTransactionMutation_(
+				std::lock_guard<std::mutex> lifetimeLock(
+					publicationLifetime->mutex);
+				if (!publicationLifetime->alive) return;
+				manager->publishCommittedTransactionMutation_(
 					std::move(pk), std::nullopt, nextGeneration,
 					nextEntryCount, nextContentSha256);
 			},
-			[this] { abortTransactionPublication_(); });
+			[publicationLifetime, manager = this] {
+				std::lock_guard<std::mutex> lifetimeLock(
+					publicationLifetime->mutex);
+				if (!publicationLifetime->alive) return;
+				manager->abortTransactionPublication_();
+			});
 		++pending_transaction_publications_;
 	} catch (const std::exception& ex) {
 		return Status::StagedError(
@@ -6513,7 +6637,7 @@ VectorIndexManager::readVectorByPk(std::string_view pk) const {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	if (pending_transaction_publications_ != 0) {
 		return {
-			Status::Error(
+			Status::PublicationPending(
 				"vector point read: publication is pending a transaction decision"),
 			std::nullopt};
 	}

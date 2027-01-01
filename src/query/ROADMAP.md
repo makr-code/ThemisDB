@@ -44,6 +44,17 @@ stop/deadline before and after the synchronous planner without claiming
 interruptibility. Traversal execution and vector/RAG tools remain outside the
 query-read migration.
 
+- [~] **QRY-CROSS-READ-01: Publish one authorized cross-domain read** (Target:
+  v2.5.0). `CrossDomainReadOperation` and the `cross_domain_read` MCP endpoint
+  now compose the canonical tenant entity service, exact scoped-vector registry
+  binding and bounded hydrated graph operation under the same trusted identity.
+  The response is all-or-error, with typed denial, missing-provider, absence,
+  deadline, limit, malformed-storage and backend outcomes. Real-RocksDB host
+  tests cover write-then-read, reopen, cross-tenant denial, missing provider,
+  owner spoofing and corruption. The isolated MCP-enabled focused target passed
+  4/4; production-ingress and sustained execution evidence remain open. This
+  does not add a query-engine or global-index fallback.
+
 The canonical `SQLParser` and the RocksDB-backed `RelationalSqlExecutor` now
 provide the bounded PostgreSQL/BenchBase slice: persisted table/index
 metadata, prepared statement parameters, statement-atomic DML and bounded

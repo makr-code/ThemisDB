@@ -133,6 +133,24 @@ std::string scalarIndexText(std::string_view value) {
 	return std::string(value);
 }
 
+std::string secondaryMetadataTable(std::string_view table) {
+	if (!table.starts_with("tenant:")) return std::string(table);
+	const auto second_separator = table.find(':', std::string_view("tenant:").size());
+	if (second_separator == std::string_view::npos ||
+		second_separator + 1 >= table.size()) {
+		return std::string(table);
+	}
+	return std::string(table.substr(second_separator + 1));
+}
+
+std::string makeTransactionRelationalKey(
+	std::string_view table, std::string_view pk) {
+	if (!table.starts_with("tenant:")) {
+		return KeySchema::makeRelationalKey(table, pk);
+	}
+	return "rel:" + std::string(table) + ":" + std::string(pk);
+}
+
 std::string makeSecondaryIndexStateKey(std::string_view type, std::string_view table,
 									   std::string_view column) {
 	return "idxstate:" + std::string(type) + ":" + std::string(table) + ":" +
@@ -753,6 +771,10 @@ std::string SecondaryIndexManager::makeCompositeIndexMetaKey(std::string_view ta
  * @details Calls: KeySchema::makeSecondaryIndexKey().
  */
 std::string SecondaryIndexManager::makeIndexKey(std::string_view table, std::string_view column, std::string_view value, std::string_view pk) {
+	if (table.starts_with("tenant:")) {
+		return "idx:" + std::string(table) + ":" + std::string(column) + ":" +
+			std::string(value) + ":" + std::string(pk);
+	}
 	return KeySchema::makeSecondaryIndexKey(table, column, value, pk);
 }
 
@@ -2771,6 +2793,8 @@ SecondaryIndexManager::loadValidatedMetadata_(std::string_view table) const {
 
 Result<SecondaryIndexMetadataCache::IndexMetadata>
 SecondaryIndexManager::validatedMetadata_(std::string_view table) const {
+	const auto metadata_table = secondaryMetadataTable(table);
+	table = metadata_table;
 	auto& cache = db_.secondaryIndexMetadataCache();
 	auto [cached, generation] = cache.getWithGeneration(table);
 	const auto exactKeys = [](const auto& vector, const auto& set) {
@@ -3315,7 +3339,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(std::string_view table,
 			"put(batch): invalid index metadata", metadata.error());
 	}
 
-	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
+	const std::string relKey =
+		makeTransactionRelationalKey(table, pk);
 	std::optional<std::vector<uint8_t>> oldBlob;
 	try {
 		const auto staged_rel = batch.staged_values_.find(relKey);
@@ -3411,7 +3436,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(std::string_view tabl
 			"erase(batch): invalid index metadata", metadata.error());
 	}
 
-	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
+	const std::string relKey =
+		makeTransactionRelationalKey(table, pk);
 	std::optional<std::vector<uint8_t>> oldBlob;
 	try {
 		const auto staged_rel = batch.staged_values_.find(relKey);
@@ -3609,7 +3635,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 																		  RocksDBWrapper::WriteBatchWrapper& batch) {
 	// v1.3.4 OPTIMIZATION: Use metadata cache to avoid repeated DB scans
 	auto& cache = db_.secondaryIndexMetadataCache();
-	auto [cachedMetadata, cacheGeneration] = cache.getWithGeneration(table);
+	const auto metadataTable = secondaryMetadataTable(table);
+	auto [cachedMetadata, cacheGeneration] =
+		cache.getWithGeneration(metadataTable);
 	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
 		auto validated = validatedMetadata_(table);
 		if (!validated) {
@@ -3771,7 +3799,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 			}
 		}
 
-		(void)cache.setIfGeneration(table, metadata, cacheGeneration);
+		(void)cache.setIfGeneration(metadataTable, metadata, cacheGeneration);
 		indexedColsPtr = &indexedColsMiss;
 		rangeColsPtr   = &rangeColsMiss;
 	}
@@ -3817,7 +3845,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 				}
 			}
 			
-			const std::string idxKey = KeySchema::makeSecondaryIndexKey(table, col, encodedVal, pk);
+			const std::string idxKey =
+				makeIndexKey(table, col, encodedVal, pk);
 			batch.put(idxKey, pkBytes);
 			
 			// Falls Range-Index für diese Spalte existiert, ebenfalls pflegen
@@ -4280,7 +4309,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(std
 			}
 			const std::string value = *maybe;
 			const std::string encodedVal = encodeKeyComponent(value);
-			const std::string idxKey = KeySchema::makeSecondaryIndexKey(table, col, encodedVal, pk);
+			const std::string idxKey =
+				makeIndexKey(table, col, encodedVal, pk);
 			batch.del(idxKey);
 			// Auch Range-Index-Eintrag löschen, falls vorhanden
 			if (rangeCols.find(col) != rangeCols.end()) {
@@ -4782,7 +4812,8 @@ SecondaryIndexManager::scanEntitiesEqual(std::string_view table,
 
 	out.reserve(keys.size());
 	for (const auto& pk : keys) {
-		const std::string relKey = KeySchema::makeRelationalKey(table, pk);
+		const std::string relKey =
+			makeTransactionRelationalKey(table, pk);
 		std::optional<std::vector<uint8_t>> blob;
 		try {
 			blob = checkedSecondaryRead(db_, relKey);
@@ -7593,7 +7624,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 	}
 
 	const std::string& pk = entity.getPrimaryKey();
-	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
+	const std::string relKey = makeTransactionRelationalKey(table, pk);
 
 	// Alte Entity lesen (mit MVCC Snapshot)
 	auto old_blob_result = txn.get(relKey);
@@ -7628,7 +7659,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 	  return Status::Error("put(mvcc): Transaction ist nicht aktiv");
 	}
 
-	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
+	const std::string relKey = makeTransactionRelationalKey(table, pk);
 	std::unique_ptr<BaseEntity> oldEntity = {};
 
 	if (preimage) {
@@ -7724,7 +7755,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(
 			"erase(mvcc): invalid index metadata", metadata.error());
 	}
 
-	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
+	const std::string relKey = makeTransactionRelationalKey(table, pk);
 	
 	// Alte Entity lesen (mit MVCC Snapshot)
 	auto old_blob_result = txn.get(relKey);
@@ -7788,7 +7819,9 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
     
 	// v1.3.4 OPTIMIZATION: Use metadata cache to avoid repeated DB scans
 	auto& cache = db_.secondaryIndexMetadataCache();
-	auto [cachedMetadata, cacheGeneration] = cache.getWithGeneration(table);
+	const auto metadataTable = secondaryMetadataTable(table);
+	auto [cachedMetadata, cacheGeneration] =
+		cache.getWithGeneration(metadataTable);
 	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
 		auto validated = validatedMetadata_(table);
 		if (!validated) {
@@ -7960,7 +7993,7 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 				metadata.composite_unique[col] = isUniqueCompositeIndex_(table, columns);
 			}
 		}
-		(void)cache.setIfGeneration(table, metadata, cacheGeneration);
+		(void)cache.setIfGeneration(metadataTable, metadata, cacheGeneration);
 		indexedColsPtr = &indexedColsMiss;
 		rangeColsPtr   = &rangeColsMiss;
 	}
@@ -8020,7 +8053,8 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 				}
 			}
 			
-			const std::string idxKey = KeySchema::makeSecondaryIndexKey(table, col, encodedVal, pk);
+			const std::string idxKey =
+				makeIndexKey(table, col, encodedVal, pk);
 			if (!stageIndexPut(idxKey, pkBytes)) {
 				return Status::Error("updateIndexesForPut_(mvcc): failed to stage equality index entry");
 			}

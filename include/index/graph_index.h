@@ -198,8 +198,8 @@ public:
     /**
      * @brief Read one graph-scoped edge document through the selected mode.
      * @param edgeId Canonical edge identifier.
-     * @param graphId Exact graph scope; `default` selects an unscoped legacy
-     *        document, while FreshV2 uses only its owner-selected edge key.
+     * @param graphId Exact graph scope. An empty legacy scope selects an
+     *        unscoped document; FreshV2 uses only its owner-selected edge key.
      * @return Status plus the exact serialized document, or OK plus nullopt
      *         when absent. No legacy/FreshV2 fallback is performed.
      */

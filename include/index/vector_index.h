@@ -15,6 +15,7 @@
 #include "index/ann_index.h"
 #include "query/request_context.h"
 #include <string>
+#include <array>
 #include <string_view>
 #include <vector>
 #include <unordered_map>
@@ -116,6 +117,12 @@ public:
 
     /// @brief Result of a vector index operation; carries ok/error state and message.
     struct Status {
+        enum class FailureKind : std::uint8_t {
+            none,
+            publication_pending,
+            operational
+        };
+
         bool ok = true;
         std::string message = {};
         /// Whether a successful search result satisfies the search contract.
@@ -131,6 +138,8 @@ public:
         /// True when this failure is known to have staged a write. False does
         /// not establish that no write was staged in every failure path.
         bool write_staged = false;
+        /// Stable non-corruption classification for checked read callers.
+        FailureKind failure_kind = FailureKind::none;
         /// @brief Returns a successful Status.
         static Status OK() { return {}; }
         /// @brief Marks a complete search performed by a named backend.
@@ -156,6 +165,16 @@ public:
             status.ok = false;
             status.complete = false;
             status.message = std::move(msg);
+            status.failure_kind = FailureKind::operational;
+            return status;
+        }
+        /// @brief Marks a recoverable provider wait for a transaction decision.
+        static Status PublicationPending(std::string msg) {
+            Status status;
+            status.ok = false;
+            status.complete = false;
+            status.message = std::move(msg);
+            status.failure_kind = FailureKind::publication_pending;
             return status;
         }
         /// @brief Returns a failure after staging an external write or delete.
@@ -534,15 +553,28 @@ public:
     ///       the same transaction. Cache/HNSW publication runs only after a
     ///       confirmed commit; rollback leaves the manager unchanged.
     Status addEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
-                     std::string_view vectorField = "embedding");
+                     std::string_view vectorField = "embedding",
+                     std::string_view transactionTenant = {});
     /// @brief Stages an update through an external MVCC transaction.
     /// @note Cache/HNSW publication runs only after a confirmed commit.
     Status updateEntity(const BaseEntity& e, RocksDBWrapper::TransactionWrapper& txn,
-                        std::string_view vectorField = "embedding");
+                        std::string_view vectorField = "embedding",
+                        std::string_view transactionTenant = {});
     /// @brief Stages a delete through an external MVCC transaction.
     /// @note Scoped metadata is staged atomically and publication is deferred
     ///       until a confirmed commit.
-    Status removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn);
+    Status removeByPk(std::string_view pk, RocksDBWrapper::TransactionWrapper& txn,
+                      std::string_view transactionTenant = {});
+
+#ifdef THEMIS_TEST_BUILD
+    enum class TestTransactionStage {
+        Record,
+        Generation,
+        Manifest,
+        PublicationRegistration
+    };
+    void failNextTestTransactionStage(TestTransactionStage stage);
+#endif
 
     /// @brief Finds the k nearest neighbours of the query vector.
     /// @param query Query vector; must match the index dimension and contain only finite values.
@@ -1075,6 +1107,19 @@ public:
     ) const;
 
 private:
+    struct PublicationLifetime {
+        std::mutex mutex;
+        bool alive = true;
+    };
+    std::shared_ptr<PublicationLifetime> publication_lifetime_ =
+        std::make_shared<PublicationLifetime>();
+#ifdef THEMIS_TEST_BUILD
+    std::array<size_t,
+               static_cast<size_t>(TestTransactionStage::PublicationRegistration) + 1>
+        pending_test_transaction_stage_faults_{};
+    [[nodiscard]] bool consumeTestTransactionStageFault(
+        TestTransactionStage stage);
+#endif
     Status initScopedImpl(const VectorNamespaceIdentity& identity,
                           std::string_view objectName, int dim,
                           Metric metric, int M, int efConstruction, int efSearch,

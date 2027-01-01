@@ -5,11 +5,11 @@
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
-#include "mcp_test_access.h"
 #include "query/cross_domain_read_endpoints.h"
 #include "query/cross_domain_read_operation.h"
 #include "server/auth_middleware.h"
 #include "server/mcp_server.h"
+#include "mcp_test_access.h"
 #include "server/policy_engine.h"
 #include "server/scoped_vector_writer_registry.h"
 #include "server/tenant_entity_operation_service.h"
@@ -19,6 +19,7 @@
 #include "transaction/transaction_manager.h"
 
 #include <atomic>
+#include <boost/asio/io_context.hpp>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -107,13 +108,12 @@ protected:
     registry_.reset();
     transactions_.reset();
     scoped_vector_.reset();
-    global_vector_.reset();
     graph_.reset();
     secondary_.reset();
     policies_.reset();
     auth_.reset();
     if (database_) {
-      database_->close();
+      (void)database_->close();
     }
     database_.reset();
   }
@@ -130,8 +130,6 @@ protected:
         std::make_shared<themis::SecondaryIndexManager>(*database_);
     graph_ = std::make_shared<themis::GraphIndexManager>(
         *database_, themis::GraphIndexManager::StorageMode::FreshV2);
-    global_vector_ =
-        std::make_shared<themis::VectorIndexManager>(*database_);
     scoped_vector_ =
         std::make_shared<themis::VectorIndexManager>(*database_);
     const auto initialized = scoped_vector_->initScoped(
@@ -143,7 +141,7 @@ protected:
     ASSERT_TRUE(registry_->registerWriter(
         {tenant_id_, collection_, "documents-vectors", scoped_vector_}));
     transactions_ = std::make_shared<themis::TransactionManager>(
-        *database_, *secondary_, *graph_, *global_vector_);
+        *database_, *secondary_, *graph_, *scoped_vector_);
 
     auth_ = std::make_shared<themis::AuthMiddleware>();
     themis::AuthMiddleware::TokenConfig token;
@@ -177,18 +175,25 @@ protected:
   }
 
   void publishFixture() {
-    const themis::server::TenantEntityOperationService::Identity identity{
-        principal_, tenant_id_, credential_revision_};
-    const auto entity_result =
-        entity_operations_->put(identity, collection_, "root",
-                               R"({"name":"root","kind":"relational"})");
-    ASSERT_TRUE(entity_result.ok()) << entity_result.message;
-    ASSERT_TRUE(scoped_vector_->addEntity(
-                    ownedVector("root", tenant_id_, collection_)).ok);
-    ASSERT_TRUE(graph_->putNode(node("root", "root-node")).ok);
-    ASSERT_TRUE(graph_->putNode(node("child", "child-node")).ok);
-    ASSERT_TRUE(graph_->addEdge(
+    const auto transaction_id =
+        transactions_->beginTransaction(tenant_id_);
+    auto transaction = transactions_->getTransaction(transaction_id);
+    ASSERT_TRUE(transaction);
+    ASSERT_TRUE(transaction
+                    ->putEntity(
+                        collection_,
+                        themis::BaseEntity::fromJson(
+                            "root",
+                            R"({"name":"root","kind":"relational"})"))
+                    .ok);
+    ASSERT_TRUE(transaction->putNode(node("root", "root-node")).ok);
+    ASSERT_TRUE(transaction->putNode(node("child", "child-node")).ok);
+    ASSERT_TRUE(transaction->addEdge(
                     edge("root-child", "root", "child", collection_)).ok);
+    const auto vector_status = transaction->addVector(
+        ownedVector("root", tenant_id_, collection_));
+    ASSERT_TRUE(vector_status.ok) << vector_status.message;
+    ASSERT_TRUE(transactions_->commitTransaction(transaction_id).ok);
   }
 
   void startHost() {
@@ -239,7 +244,6 @@ protected:
   std::shared_ptr<themis::RocksDBWrapper> database_;
   std::shared_ptr<themis::SecondaryIndexManager> secondary_;
   std::shared_ptr<themis::GraphIndexManager> graph_;
-  std::shared_ptr<themis::VectorIndexManager> global_vector_;
   std::shared_ptr<themis::VectorIndexManager> scoped_vector_;
   std::shared_ptr<themis::TransactionManager> transactions_;
   std::shared_ptr<themis::AuthMiddleware> auth_;
@@ -283,7 +287,12 @@ TEST_F(CrossDomainReadE2ETest, RejectsCrossTenantAndMissingProviderWithoutPartia
                                      {{"name", "cross_domain_read"},
                                       {"arguments",
                                        {{"collection", collection_},
-                                        {"primary_key", "root"}}}}}},
+                                         {"primary_key", "root"}}},
+                                      {"_meta",
+                                       {{"io.modelcontextprotocol/protocolVersion",
+                                         "2026-07-28"},
+                                        {"io.modelcontextprotocol/clientCapabilities",
+                                         json::object()}}}}}},
                                    principal_, "tenant-b", {},
                                    credential_revision_));
   EXPECT_EQ(denied.at("error_code"), "MCP_TENANT_MISMATCH");
@@ -311,10 +320,33 @@ TEST_F(CrossDomainReadE2ETest, CorruptRelationalStorageFailsWithoutPublication) 
   startHost();
   const auto result = body(call());
   EXPECT_EQ(result.at("status"), "error");
-  EXPECT_EQ(result.at("error_code"), "CROSS_DOMAIN_READ_FAILED");
+  EXPECT_EQ(result.at("error_code"), "CROSS_DOMAIN_STORAGE_CORRUPTION");
   EXPECT_FALSE(result.contains("entity"));
   EXPECT_FALSE(result.contains("vector"));
   EXPECT_FALSE(result.contains("graph"));
+}
+
+TEST_F(CrossDomainReadE2ETest,
+       PendingVectorDecisionReturnsTransientNotCorruption) {
+  startHost();
+  const auto transaction_id =
+      transactions_->beginTransaction(tenant_id_);
+  auto transaction = transactions_->getTransaction(transaction_id);
+  ASSERT_TRUE(transaction);
+  const auto vector_status = transaction->addVector(
+      ownedVector("pending-vector", tenant_id_, collection_));
+  ASSERT_TRUE(vector_status.ok) << vector_status.message;
+
+  const auto pending = body(call());
+  EXPECT_EQ(pending.at("status"), "error");
+  EXPECT_EQ(pending.at("error_code"),
+            "CROSS_DOMAIN_PROVIDER_TEMPORARILY_UNAVAILABLE");
+  EXPECT_FALSE(pending.contains("entity"));
+  EXPECT_FALSE(pending.contains("vector"));
+  EXPECT_FALSE(pending.contains("graph"));
+  EXPECT_EQ(pending.dump().find("CORRUPTION"), std::string::npos);
+
+  ASSERT_TRUE(transactions_->rollbackTransaction(transaction_id));
 }
 
 TEST_F(CrossDomainReadE2ETest, ClientOwnerFieldsAreRejected) {
@@ -330,10 +362,19 @@ TEST_F(CrossDomainReadE2ETest, ClientOwnerFieldsAreRejected) {
              {"arguments",
               {{"collection", collection_},
                {"primary_key", "root"},
-               {"tenant_id", "tenant-b"}}}}}},
+               {"tenant_id", "tenant-b"}}},
+             {"_meta",
+              {{"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
+               {"io.modelcontextprotocol/clientCapabilities",
+                json::object()}}}}}},
           principal_, tenant_id_, {}, credential_revision_);
   const auto result = body(response);
   EXPECT_EQ(result.at("error_code"), "CROSS_DOMAIN_READ_INVALID");
 }
 
 } // namespace
+
+int main(int argc, char **argv) {
+  ::testing::InitGoogleTest(&argc, argv);
+  return RUN_ALL_TESTS();
+}

@@ -69,7 +69,12 @@ recovery gates below.
   bytes while retaining a private graph writer capability through terminal
   cleanup. Graph HTTP POST/DELETE uses this path and publishes after commit;
   PropertyGraph, graph auto-buffer, ingestion, raw batches and node HTTP
-  mutation remain fail-closed. Vector/geo mutation remains unsupported. This
+  mutation remain fail-closed. The first production scoped-vector mutation
+  slice now stages the strict TVOWN record, generation and manifest in the same
+  `TransactionDB` transaction and defers local cache/HNSW publication until
+  confirmed commit; rollback, commit-failure cleanup and savepoint rollback
+  leave vector publication unchanged. External batches, unscoped/alternative
+  ANN expansion and geo mutation remain bounded out. This
   closes alternate-producer false success without claiming that 2PC, Raft,
   Paxos, metadata, snapshots or dynamic membership are part of these bounded
   logical-WAL profiles.

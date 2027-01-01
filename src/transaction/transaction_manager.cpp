@@ -1842,8 +1842,9 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(
     if (!validEntityCDCContext(tenant_id_, cdc_context)) {
         return Status::Error("putEntity: invalid CDC mutation context");
     }
-    const std::string key = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
+    const std::string key = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : "rel:" + makeNamespacedTable(table) + ":" + pk;
 
     const auto ddl_generation = db_.get("idxddl:generation");
     if (!ddl_generation) {
@@ -2956,7 +2957,8 @@ TransactionManager::Transaction::deleteNode(std::string_view vertexId) {
  * @param[in] entity Input parameter.
  * @param[in] vectorField Input parameter.
  * @return Return value.
- * @details Rejected before staging until commit-aware vector publication exists.
+ * @details Stages through the manager's exact scoped vector namespace. Cache
+ *          and HNSW publication occurs only after confirmed commit.
  */
 TransactionManager::Status TransactionManager::Transaction::addVector(const BaseEntity& entity, std::string_view vectorField) {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
@@ -2970,14 +2972,28 @@ TransactionManager::Status TransactionManager::Transaction::addVector(const Base
       return Status::Error("addVector: transaction is read-only");
     }
     
-    const auto status = vecIdx_.addEntity(entity, *mvcc_txn_, vectorField);
+    const auto status = vecIdx_.addEntity(
+        entity, *mvcc_txn_, vectorField, tenant_id_);
     if (!status.ok) {
         auto result = Status::Error("addVector: " + status.message);
         if (status.write_staged) {
-            result.message += "; transaction must be rolled back";
+            const auto cleanup = rollbackOutcome();
+            if (cleanup == RollbackOutcome::RolledBack ||
+                cleanup == RollbackOutcome::RolledBackCompensationPending) {
+                result.message += "; rollback confirmed";
+                result.finalization_outcome = FinalizationOutcome::RolledBack;
+            } else {
+                result.message +=
+                    "; rollback cleanup failed, is unknown, or commit outcome is unresolved";
+                result.finalization_outcome =
+                    FinalizationOutcome::CleanupFailedOrUnknown;
+            }
         }
         return result;
     }
+    trackWrite(
+        "vector:" + entity.getPrimaryKey(),
+        "put");
     return Status::OK();
 }
 
@@ -2986,7 +3002,8 @@ TransactionManager::Status TransactionManager::Transaction::addVector(const Base
  * @param[in] entity Input parameter.
  * @param[in] vectorField Input parameter.
  * @return Return value.
- * @details Rejected before staging until commit-aware vector publication exists.
+ * @details Stages through the manager's exact scoped vector namespace. Cache
+ *          and HNSW publication occurs only after confirmed commit.
  */
 TransactionManager::Status TransactionManager::Transaction::updateVector(const BaseEntity& entity, std::string_view vectorField) {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
@@ -3000,10 +3017,28 @@ TransactionManager::Status TransactionManager::Transaction::updateVector(const B
       return Status::Error("updateVector: transaction is read-only");
     }
     
-    const auto status = vecIdx_.updateEntity(entity, *mvcc_txn_, vectorField);
+    const auto status = vecIdx_.updateEntity(
+        entity, *mvcc_txn_, vectorField, tenant_id_);
     if (!status.ok) {
-        return Status::Error("updateVector: " + status.message);
+        auto result = Status::Error("updateVector: " + status.message);
+        if (status.write_staged) {
+            const auto cleanup = rollbackOutcome();
+            if (cleanup == RollbackOutcome::RolledBack ||
+                cleanup == RollbackOutcome::RolledBackCompensationPending) {
+                result.message += "; rollback confirmed";
+                result.finalization_outcome = FinalizationOutcome::RolledBack;
+            } else {
+                result.message +=
+                    "; rollback cleanup failed, is unknown, or commit outcome is unresolved";
+                result.finalization_outcome =
+                    FinalizationOutcome::CleanupFailedOrUnknown;
+            }
+        }
+        return result;
     }
+    trackWrite(
+        "vector:" + entity.getPrimaryKey(),
+        "update");
     return Status::OK();
 }
 
@@ -3011,7 +3046,7 @@ TransactionManager::Status TransactionManager::Transaction::updateVector(const B
  * @brief Remove Vector.
  * @param[in] pk Input parameter.
  * @return Return value.
- * @details Rejected before staging until commit-aware vector publication exists.
+ * @details Stages a scoped delete for confirmation-time cache publication.
  */
 TransactionManager::Status TransactionManager::Transaction::removeVector(std::string_view pk) {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
@@ -3025,10 +3060,27 @@ TransactionManager::Status TransactionManager::Transaction::removeVector(std::st
       return Status::Error("removeVector: transaction is read-only");
     }
     
-    const auto status = vecIdx_.removeByPk(pk, *mvcc_txn_);
+    const auto status = vecIdx_.removeByPk(pk, *mvcc_txn_, tenant_id_);
     if (!status.ok) {
-        return Status::Error("removeVector: " + status.message);
+        auto result = Status::Error("removeVector: " + status.message);
+        if (status.write_staged) {
+            const auto cleanup = rollbackOutcome();
+            if (cleanup == RollbackOutcome::RolledBack ||
+                cleanup == RollbackOutcome::RolledBackCompensationPending) {
+                result.message += "; rollback confirmed";
+                result.finalization_outcome = FinalizationOutcome::RolledBack;
+            } else {
+                result.message +=
+                    "; rollback cleanup failed, is unknown, or commit outcome is unresolved";
+                result.finalization_outcome =
+                    FinalizationOutcome::CleanupFailedOrUnknown;
+            }
+        }
+        return result;
     }
+    trackWrite(
+        "vector:" + std::string(pk),
+        "delete");
     return Status::OK();
 }
 
@@ -3043,8 +3095,9 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("putEntity: invalid tenant, table, or primary key");
     }
-    const auto relational_key = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
+    const auto relational_key = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : "rel:" + makeNamespacedTable(table) + ":" + pk;
     const std::string ver_key =
         makeNamespacedKey(storage::makeEntityOCCVersionKey(table, pk));
     const auto serialized = entity.serialize();

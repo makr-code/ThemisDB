@@ -1144,6 +1144,14 @@ acceptance.
   `query`/optional `language` input schema is preserved and no analyze path is
   published. Graph traversal execution, semantic/vector/hybrid and RAG remain
   outside these cutovers.
+  The additional `cross_domain_read` tool is a single all-or-error read
+  contribution. Its accepted resource fields are `collection`, `primary_key`,
+  bounded `depth`, and bounded `max_nodes`; principal, tenant, credential
+  revision and owner are not accepted from arguments. `HttpServer` composes it
+  from the exact entity operation service, scoped-vector registry and graph
+  traversal operation. Missing or inconsistent exact bindings, missing rows,
+  graph/storage corruption, or any provider failure suppress the entire
+  response. There is no global-vector fallback or inferred graph owner.
   `/mcp/ws` accepts text JSON-RPC frames only. A binary frame receives
   WebSocket close code 1003 using an asynchronous close handshake; the
   connection read loop is not restarted while that handshake is in progress,

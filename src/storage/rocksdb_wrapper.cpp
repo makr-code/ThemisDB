@@ -3302,9 +3302,18 @@ RocksDBWrapper::ScopedVectorWriteGuard::ScopedVectorWriteGuard(
     : db_(&db),
       vector_prefix_(std::move(vector_prefix)),
       manifest_key_(std::move(manifest_key)),
-      generation_key_(std::move(generation_key)) {}
+      generation_key_(std::move(generation_key)),
+      capability_(std::make_shared<ScopedVectorWriteCapability>()) {
+    capability_->db = &db;
+    capability_->vector_prefix = vector_prefix_;
+    capability_->manifest_key = manifest_key_;
+    capability_->generation_key = generation_key_;
+}
 
 RocksDBWrapper::ScopedVectorWriteGuard::~ScopedVectorWriteGuard() {
+    if (capability_) {
+        capability_->alive.store(false, std::memory_order_release);
+    }
     if (db_) {
         db_->releaseScopedVectorWriteGuard(manifest_key_);
     }
@@ -3314,6 +3323,11 @@ bool RocksDBWrapper::ScopedVectorWriteGuard::ownsKey(
     std::string_view key) const noexcept {
     return key.starts_with(vector_prefix_) || key == manifest_key_ ||
            key == generation_key_;
+}
+
+std::shared_ptr<RocksDBWrapper::ScopedVectorWriteCapability>
+RocksDBWrapper::ScopedVectorWriteGuard::capability() const noexcept {
+    return capability_;
 }
 
 std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard>
@@ -3378,7 +3392,9 @@ bool RocksDBWrapper::putScopedVector(
     if (!txn) {
         return false;
     }
-    txn->scoped_vector_writer_ = &guard;
+    if (!txn->acquireScopedVectorWriteCapability(guard)) {
+        return false;
+    }
     if (!txn->put(key, value)) {
         txn->rollback();
         return false;
@@ -3411,7 +3427,9 @@ bool RocksDBWrapper::delScopedVector(
     if (!txn) {
         return false;
     }
-    txn->scoped_vector_writer_ = &guard;
+    if (!txn->acquireScopedVectorWriteCapability(guard)) {
+        return false;
+    }
     if (!txn->del(key)) {
         txn->rollback();
         return false;
@@ -3449,6 +3467,22 @@ bool RocksDBWrapper::isScopedVectorWriteAllowedLocked(
         }
     }
     return true;
+}
+
+bool RocksDBWrapper::isScopedVectorWriteAllowedLocked(
+    std::string_view key,
+    const std::shared_ptr<ScopedVectorWriteCapability>& capability) const {
+    if (!capability || !capability->alive.load(std::memory_order_acquire) ||
+        capability->db != this ||
+        !(key.starts_with(capability->vector_prefix) ||
+          key == capability->manifest_key ||
+          key == capability->generation_key)) {
+        return false;
+    }
+    const auto active =
+        active_scoped_vector_leases_.find(capability->manifest_key);
+    return active != active_scoped_vector_leases_.end() &&
+           active->second == capability->vector_prefix;
 }
 
 void RocksDBWrapper::releaseScopedVectorWriteGuard(
@@ -3792,6 +3826,25 @@ void RocksDBWrapper::TransactionWrapper::releaseGraphWriteCapability() noexcept 
     graph_writer_ = false;
 }
 
+bool RocksDBWrapper::TransactionWrapper::acquireScopedVectorWriteCapability(
+    const ScopedVectorWriteGuard& guard) {
+    if (!db_ || !txn_ || state_ != State::Active) {
+        return false;
+    }
+    const auto capability = guard.capability();
+    if (!capability ||
+        !capability->alive.load(std::memory_order_acquire)) {
+        return false;
+    }
+    if (scoped_vector_capability_ &&
+        (scoped_vector_capability_->db != capability->db ||
+         scoped_vector_capability_->manifest_key != capability->manifest_key)) {
+        return false;
+    }
+    scoped_vector_capability_ = capability;
+    return true;
+}
+
 bool RocksDBWrapper::TransactionWrapper::acquireSecondaryIndexWriteLock() {
     if (!db_ || secondary_index_write_locked_) {
         return secondary_index_write_locked_;
@@ -4079,7 +4132,8 @@ Result<void> RocksDBWrapper::TransactionWrapper::putChecked(
     }
     if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
         std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
-        if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
+        if (!db_->isScopedVectorWriteAllowedLocked(
+                key, scoped_vector_capability_)) {
             rejected_scoped_vector_write_ = true;
             THEMIS_WARN("TransactionWrapper::put: scoped vector writes require the active namespace capability");
             return ErrVoid(
@@ -4146,7 +4200,8 @@ Result<void> RocksDBWrapper::TransactionWrapper::delChecked(
     }
     if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
         std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
-        if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
+        if (!db_->isScopedVectorWriteAllowedLocked(
+                key, scoped_vector_capability_)) {
             rejected_scoped_vector_write_ = true;
             THEMIS_WARN("TransactionWrapper::del: scoped vector writes require the active namespace capability");
             return ErrVoid(
@@ -4239,7 +4294,7 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
         }
         for (const auto& key : mutation_keys_) {
             if (!db_->isScopedVectorWriteAllowedLocked(
-                    key, scoped_vector_writer_)) {
+                    key, scoped_vector_capability_)) {
                     last_commit_outcome_ = CommitOutcome::Failed;
                     last_commit_error_.emplace(
                         errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
@@ -4570,19 +4625,19 @@ void RocksDBWrapper::TransactionWrapper::runCommitPublications() noexcept {
             THEMIS_ERROR("Post-commit storage publication failed");
         }
     }
+}
 
-    void RocksDBWrapper::TransactionWrapper::runAbortPublications(
-        std::size_t begin) noexcept {
-        if (begin >= abort_publications_.size()) return;
-        for (auto index = abort_publications_.size(); index > begin; --index) {
-            try {
-                abort_publications_[index - 1]();
-            } catch (const std::exception& ex) {
-                THEMIS_ERROR(
-                    "Aborted transaction publication cleanup failed: {}", ex.what());
-            } catch (...) {
-                THEMIS_ERROR("Aborted transaction publication cleanup failed");
-            }
+void RocksDBWrapper::TransactionWrapper::runAbortPublications(
+    std::size_t begin) noexcept {
+    if (begin >= abort_publications_.size()) return;
+    for (auto index = abort_publications_.size(); index > begin; --index) {
+        try {
+            abort_publications_[index - 1]();
+        } catch (const std::exception& ex) {
+            THEMIS_ERROR(
+                "Aborted transaction publication cleanup failed: {}", ex.what());
+        } catch (...) {
+            THEMIS_ERROR("Aborted transaction publication cleanup failed");
         }
     }
 }
