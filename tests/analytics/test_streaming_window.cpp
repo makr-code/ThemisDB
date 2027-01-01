@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <set>
 #include <thread>
 
 using namespace themisdb::analytics;
@@ -841,6 +842,117 @@ TEST(RuntimeLimitTest, TumblingWindowMaxRecordsPerWindowDropsRecords) {
     auto stats = win.getStats();
     EXPECT_EQ(stats.records_dropped, 1u) << "record over limit must be counted as dropped";
     EXPECT_EQ(stats.records_ingested, 2u);
+}
+
+TEST(RuntimeLimitTest, TumblingSkewedOutOfOrderSustainedLimitTransitions) {
+    constexpr int kWindows = 128;
+    TumblingWindowConfig cfg;
+    cfg.size = 1000ms;
+    cfg.watermark.max_out_of_orderness = 200ms;
+    cfg.watermark.idle_timeout = 0ms;
+    cfg.max_distinct_partition_keys = 2;
+    cfg.max_records_per_window = 8;
+
+    std::vector<WindowResult> results;
+    TumblingWindow win(cfg);
+    win.addAggregation({"sum", AggFunc::SUM, "value"});
+    win.setResultCallback([&](WindowResult result) { results.push_back(std::move(result)); });
+
+    for (int i = 0; i < kWindows; ++i) {
+        SCOPED_TRACE(i);
+        const auto start = std::chrono::milliseconds(i * 1000);
+        EXPECT_TRUE(win.ingest(rec("hot", start + 300ms, 1.0, "hot")));
+        EXPECT_TRUE(win.ingest(rec("cold", start + 250ms, 10.0, "cold")));
+        EXPECT_FALSE(win.ingest(rec("new-key", start + 250ms, 100.0, "rejected")));
+        for (const auto offset : {100ms, 200ms, 300ms, 200ms, 100ms, 300ms}) {
+            EXPECT_TRUE(win.ingest(rec("hot", start + offset, 1.0, "hot")));
+        }
+        EXPECT_FALSE(win.ingest(rec("full", start + 300ms, 100.0, "hot")));
+        EXPECT_FALSE(win.ingest(rec("late", start, 100.0, "hot")));
+
+        const auto stats = win.getStats();
+        EXPECT_EQ(stats.records_ingested, 8u * (i + 1));
+        EXPECT_EQ(stats.records_dropped, 3u * (i + 1));
+        EXPECT_EQ(stats.partition_keys_rejected, 1u * (i + 1));
+        EXPECT_EQ(stats.late_records, 1u * (i + 1));
+        EXPECT_EQ(stats.windows_opened, 1u * (i + 1));
+        EXPECT_EQ(stats.windows_closed, 1u * i);
+        EXPECT_EQ(stats.results_emitted, 1u * i);
+        EXPECT_EQ(stats.windows_evicted, 0u);
+    }
+
+    win.flush();
+    ASSERT_EQ(results.size(), static_cast<std::size_t>(kWindows));
+    for (int i = 0; i < kWindows; ++i) {
+        SCOPED_TRACE(i);
+        EXPECT_EQ(results[i].window_start, baseTime() + std::chrono::milliseconds(i * 1000));
+        EXPECT_EQ(results[i].record_count, 8u);
+        const auto sum = results[i].get("sum");
+        ASSERT_TRUE(sum.has_value());
+        EXPECT_DOUBLE_EQ(std::get<double>(*sum), 17.0);
+    }
+    const auto stats = win.getStats();
+    EXPECT_EQ(stats.windows_closed, kWindows);
+    EXPECT_EQ(stats.results_emitted, kWindows);
+    win.flush();
+    EXPECT_EQ(win.getStats().results_emitted, kWindows);
+}
+
+TEST(RuntimeLimitTest, SessionSkewPreservesPartitionResultsAtCapacity) {
+    constexpr int kHotRecords = 512;
+    constexpr int kColdKeys = 16;
+    SessionWindowConfig cfg;
+    cfg.gap = std::chrono::hours(1);
+    cfg.session_expiry_check_interval_ms = std::chrono::hours(1);
+    cfg.watermark.max_out_of_orderness = 100ms;
+    cfg.max_open_sessions = kColdKeys + 1;
+    cfg.max_records_per_session = kHotRecords;
+
+    std::vector<WindowResult> results;
+    SessionWindow win(cfg);
+    win.addAggregation({"sum", AggFunc::SUM, "value"});
+    win.setResultCallback([&](WindowResult result) { results.push_back(std::move(result)); });
+
+    for (int i = 0; i < kHotRecords; ++i) {
+        ASSERT_TRUE(win.ingest(rec("hot", i % 2 == 0 ? 200ms : 100ms, 1.0, "hot")));
+    }
+    for (int i = 0; i < kColdKeys; ++i) {
+        ASSERT_TRUE(win.ingest(rec("cold", 200ms, 10.0, "cold-" + std::to_string(i))));
+    }
+    EXPECT_FALSE(win.ingest(rec("full", 200ms, 100.0, "hot")));
+
+    auto stats = win.getStats();
+    EXPECT_EQ(stats.records_ingested, kHotRecords + kColdKeys);
+    EXPECT_EQ(stats.records_dropped, 1u);
+    EXPECT_EQ(stats.late_records, 0u);
+    EXPECT_EQ(stats.windows_opened, kColdKeys + 1);
+    EXPECT_EQ(stats.windows_evicted, 0u);
+
+    win.flush();
+    ASSERT_EQ(results.size(), static_cast<std::size_t>(kColdKeys + 1));
+    int hot_results = 0;
+    std::set<std::string> cold_keys;
+    for (int i = 0; i < kColdKeys; ++i) {
+        cold_keys.insert("cold-" + std::to_string(i));
+    }
+    for (const auto& result : results) {
+        const auto sum = result.get("sum");
+        ASSERT_TRUE(sum.has_value());
+        if (result.partition_key == "hot") {
+            ++hot_results;
+            EXPECT_EQ(result.record_count, kHotRecords);
+            EXPECT_DOUBLE_EQ(std::get<double>(*sum), kHotRecords);
+        } else {
+            EXPECT_EQ(cold_keys.erase(result.partition_key), 1u);
+            EXPECT_EQ(result.record_count, 1u);
+            EXPECT_DOUBLE_EQ(std::get<double>(*sum), 10.0);
+        }
+    }
+    EXPECT_EQ(hot_results, 1);
+    EXPECT_TRUE(cold_keys.empty());
+    stats = win.getStats();
+    EXPECT_EQ(stats.windows_closed, kColdKeys + 1);
+    EXPECT_EQ(stats.results_emitted, kColdKeys + 1);
 }
 
 // SlidingWindow: max_open_windows skips new window creation (not eviction).
