@@ -332,7 +332,8 @@ jobs:
                   raise SystemExit(f"Invalid packaged runtime evidence: {report_path}")
               for check in checks:
                   if check.get("ok") is True:
-                      validated.add(pathlib.Path(check.get("artifact", "")).name)
+                      raw_artifact = str(check.get("artifact", ""))
+                      validated.add(pathlib.PurePosixPath(raw_artifact.replace("\\", "/")).name)
                   else:
                       raise SystemExit(
                           f"Packaged runtime evidence contains a failed check: {report_path}"

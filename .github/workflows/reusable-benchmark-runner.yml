@@ -114,6 +114,9 @@ jobs:
             libyaml-cpp-dev \
             libmimalloc-dev \
             libbenchmark-dev \
+            libprotobuf-dev \
+            protobuf-compiler \
+            protobuf-compiler-grpc \
             libcpp-httplib-dev \
             libpugixml-dev \
             libboost-dev \

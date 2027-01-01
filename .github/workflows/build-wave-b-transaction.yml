@@ -92,8 +92,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'benchmarks/transaction/**') }}
-          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
         run: sudo apt-get install -y --no-install-recommends sccache
@@ -158,8 +158,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'benchmarks/transaction/**') }}
-          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
         run: sudo apt-get install -y --no-install-recommends sccache
@@ -227,8 +227,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'benchmarks/transaction/**') }}
-          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
         run: sudo apt-get install -y --no-install-recommends sccache
@@ -307,8 +307,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'benchmarks/transaction/**') }}
-          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
         run: sudo apt-get install -y --no-install-recommends sccache
@@ -407,8 +407,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'benchmarks/transaction/**') }}
-          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
         run: sudo apt-get install -y --no-install-recommends sccache
@@ -500,7 +500,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config \
-            libbenchmark-dev libfmt-dev libspdlog-dev nlohmann-json3-dev \
+            libbenchmark-dev libgtest-dev libgmock-dev libfmt-dev libspdlog-dev nlohmann-json3-dev \
             librocksdb-dev libssl-dev zlib1g-dev \
             libbz2-dev liblz4-dev libzstd-dev \
             libyaml-cpp-dev libmimalloc-dev libcurl4-openssl-dev \
@@ -513,8 +513,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.SCCACHE_DIR }}
-          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('src/transaction/**', 'benchmarks/transaction/**') }}
-          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          key: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/transaction/**', 'tests/transaction/**', 'benchmarks/transaction/**') }}
+          restore-keys: sccache-transaction-${{ runner.os }}-${{ runner.arch }}-
 
       - name: "Install sccache"
         run: sudo apt-get install -y --no-install-recommends sccache

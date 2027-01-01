@@ -260,8 +260,9 @@ TEST_F(EncryptionE2ETest, SchemaEncryption_MultiField_Entity) {
     // Retrieve and decrypt
     auto retrieved_opt = db_->get("user:charlie");
     ASSERT_TRUE(retrieved_opt.has_value());
+    ASSERT_TRUE(retrieved_opt->has_value());
     
-    auto retrieved = BaseEntity::deserialize("user:charlie", *retrieved_opt);
+    auto retrieved = BaseEntity::deserialize("user:charlie", retrieved_opt->value());
     
     // Verify encrypted fields
     for (size_t i = 0; i < sensitive_fields.size(); ++i) {

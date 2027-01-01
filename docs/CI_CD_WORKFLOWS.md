@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-06"
-Last Updated: "2026-12-30"
+Last Updated: "2027-01-01"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -55,6 +55,29 @@ event chains.
 The generated source inventory is authoritative for the checked-out revision:
 114 workflows and 427 jobs. The previous GitHub API inventory is historical
 cutover evidence and is not treated as proof of the current remote registry.
+
+## Runtime Audit 2027-01-01
+
+The latest bounded sample covers 120 GitHub runs: 58 succeeded, 27 were
+skipped, 16 required action/approval, 9 failed, 7 were cancelled, and 3 had no
+final conclusion at observation time. These counts are operational signals,
+not release-readiness evidence.
+
+The latest fixes address four concrete failure classes:
+
+- missing oneTBB, Protobuf, and GTest development dependencies in specialized
+  lanes;
+- stale or unmigrated test call sites in Mainline and coverage;
+- Windows package paths being compared as if they were POSIX paths in Nightly;
+- per-job sccache keys that prevented Wave B jobs from reusing each other's
+  compiler output.
+
+Scheduled Mainline remains intentionally broad and therefore long: the current
+scheduled run exceeded five hours and the preceding completed run took 543.9
+minutes. The optimized push/manual profile remains scoped to release-critical
+tests and Wave A benchmarks. Skipped Mainline status projectors are expected
+event-chain results, not successful build evidence; actual package publication
+continues to require exact-run package identity and runtime evidence.
 
 The live job count includes five `status-mainline-*` projectors and their
 reusable job. The checked-in outcome manifest covers the same 114 workflows and
