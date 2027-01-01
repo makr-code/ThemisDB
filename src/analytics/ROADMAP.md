@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-12-30"
+Last Updated: "2027-01-01"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -827,7 +827,8 @@ new execution features.
 - **Goal:** make window and retained-join behavior usable and reproducible under realistic event-time, skew, and pressure conditions.
 - **Tasks:**
   - [ ] Define representative event schemas and executable examples for tumbling, sliding, session, and hopping windows, including watermark, late-event, zero-limit, eviction, and backpressure outcomes (Target: v2.5.0).
-  - [ ] Extend deterministic stress/soak fixtures for skewed partition keys, out-of-order events, sustained ingestion, and resource-limit transitions; assert output and counters, not only completion (Target: v2.5.0).
+  - [x] Extend deterministic stress/soak fixtures for skewed partition keys, out-of-order events, sustained ingestion, and resource-limit transitions; assert output and counters, not only completion (Target: v2.5.0).
+    - `test_streaming_window.cpp` exercises 128 successive tumbling windows with skew, bounded disorder, key and record rejection, late drops, and renewed capacity; a separate session fixture checks hot/cold partition results at the record limit. Both assert exact output and counters. Source-direct execution passed; production-linked CTest and representative-hardware performance evidence remain separate.
   - [ ] Publish observed throughput, memory high-water mark, dropped/late counts, and p95/p99 flush latency per workload in the representative-hardware evidence bundle (Target: v2.5.0).
   - [ ] Document that current window state is process-local and define requirements for persistence/recovery without claiming checkpoint support (Target: v2.5.0).
   - [ ] Resolve the in-tree consumer status of `IStreamingJoin`, `HashJoin`, and `IntervalJoin`; perform a bounded public/external consumer check, then either add direct typed production composition or remove the unused public surface, implementations, tests, and stale references without a compatibility wrapper (Target: v2.5.0).
