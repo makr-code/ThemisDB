@@ -62,6 +62,60 @@ TEST(DistributedMergeFixtureTest, MergesDeterministicShardGroups) {
     EXPECT_TRUE(DistributedAnalyticsSharding::mergeResults({}, query).rows.empty());
 }
 
+TEST(DistributedMergeFixtureTest, DispatchesAndMergesAllDeterministicShards) {
+    class DeterministicExecutor final : public ShardQueryExecutor {
+    public:
+        themis::analytics::OLAPResult execute(
+            const std::string&,
+            const themis::analytics::OLAPQuery&) override {
+            themis::analytics::OLAPResult partial;
+            partial.columns = {"key", "total"};
+            for (int i = 0; i < 64; ++i) {
+                themis::analytics::OLAPResult::Row row;
+                row.values["key"] = std::to_string(i);
+                row.values["total"] = 16.0;
+                partial.rows.push_back(std::move(row));
+            }
+            partial.grand_totals["total"] = 1024.0;
+            ++calls;
+            return partial;
+        }
+
+        std::atomic<int> calls{0};
+    };
+
+    DistributedAnalyticsSharding::Config config;
+    config.enable_circuit_breaker = false;
+    config.max_parallel_shards = 4;
+    config.retry_config.max_retries = 0;
+    config.shard_execution_timeout_ms = 1000;
+    auto coordinator = std::make_shared<DistributedAnalyticsSharding>(config);
+    auto executor = std::make_shared<DeterministicExecutor>();
+    for (int shard = 0; shard < 4; ++shard) {
+        coordinator->addShard("fixture-" + std::to_string(shard), executor);
+    }
+    themis::analytics::OLAPQuery query;
+    query.collection = "analytics_fixture";
+    query.tenant_id = "test";
+    query.dimensions.push_back({"key", "", true});
+    themis::analytics::Measure measure;
+    measure.name = "total";
+    measure.field = "value";
+    measure.function = themis::analytics::Measure::Function::Sum;
+    query.measures.push_back(measure);
+
+    const auto result = coordinator->executeDistributed(query);
+    EXPECT_EQ(result.total_shards, 4u);
+    EXPECT_EQ(result.successful_shards, 4u);
+    EXPECT_EQ(result.failure_class, "none");
+    ASSERT_EQ(result.merged.rows.size(), 64u);
+    EXPECT_DOUBLE_EQ(result.merged.grand_totals.at("total"), 4096.0);
+    EXPECT_EQ(executor->calls.load(), 4);
+    for (const auto& row : result.merged.rows) {
+        EXPECT_DOUBLE_EQ(std::get<double>(row.values.at("total")), 64.0);
+    }
+}
+
 // Mock executor for testing
 class MockShardExecutor : public ShardQueryExecutor {
 public:
