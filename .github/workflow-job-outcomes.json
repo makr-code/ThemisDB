@@ -292,7 +292,7 @@
     "build-wave-b-transaction.yml": {
       "chaos-recovery-evidence": {
         "class": "error-summary",
-        "signature": "c11c5dd122ef70df"
+        "signature": "a8b3ff2e2dacb9a8"
       },
       "check-results": {
         "class": "error-summary",
@@ -304,19 +304,19 @@
       },
       "compile-tests": {
         "class": "error-issue",
-        "signature": "ef330b147953c462"
+        "signature": "34200cf5d2c5dcca"
       },
       "configure": {
         "class": "error-summary",
-        "signature": "dbe6bcaab1ddf16e"
+        "signature": "ca51e87b44c3ad7f"
       },
       "full-transaction-test-suite": {
         "class": "error-issue",
-        "signature": "64ac776c28467ea7"
+        "signature": "e475685bcb2400ed"
       },
       "phase4-benchmark-baseline": {
         "class": "error-issue",
-        "signature": "500d11ac9b3e43fa"
+        "signature": "0a9c39d693c2971d"
       },
       "publish-results": {
         "class": "error-summary",
@@ -328,7 +328,7 @@
       },
       "smoke-tests": {
         "class": "error-issue",
-        "signature": "276594b6ddecdb54"
+        "signature": "ef1f0e178fd39caf"
       }
     },
     "build-widget.yml": {
