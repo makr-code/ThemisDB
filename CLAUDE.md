@@ -1,3 +1,16 @@
+---
+Author: "ThemisDB Team"
+Last Updated: "2027-01-01"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "unknown"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # CLAUDE.md
 
 Project: ThemisDB
@@ -28,7 +41,7 @@ This file defines the working contract for Claude Code in this repository.
 
 ## Build, Test, Docs
 
-Preferred Windows preset flow:
+For milestone/release builds, use the Windows preset flow below; focused tests require a configured test-enabled build:
 - Configure: cmake --preset windows-release
 - Build: cmake --build --preset windows-release --parallel 16
 - Test: ctest --preset windows-release --output-on-failure -j 1 --timeout 60
