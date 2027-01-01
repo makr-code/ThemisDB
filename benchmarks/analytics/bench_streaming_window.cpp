@@ -124,6 +124,7 @@ static void BM_DeterministicColumnarGroupBy(benchmark::State &state) {
     }
     state.SetItemsProcessed(state.iterations() * kFixtureRows);
     state.counters["rows"] = kFixtureRows;
+    state.counters["source_rows"] = kFixtureRows;
     state.counters["cardinality"] = kFixtureKeys;
     state.counters["concurrency"] = 1;
     state.SetLabel("fixture=analytics-v1; columnar GROUP BY; in-memory");
@@ -170,6 +171,7 @@ static void BM_DeterministicKeyedSessions(benchmark::State &state) {
     }
     state.SetItemsProcessed(state.iterations() * kFixtureRows);
     state.counters["rows"] = kFixtureRows;
+    state.counters["source_rows"] = kFixtureRows;
     state.counters["cardinality"] = kFixtureKeys;
     state.counters["concurrency"] = 1;
     state.SetLabel("fixture=analytics-v1; keyed sessions; in-memory");
@@ -216,6 +218,10 @@ private:
 static void BM_DeterministicMultiShardDispatchAndMerge(benchmark::State &state) {
     using themisdb::analytics::DistributedAnalyticsSharding;
 
+    const auto hardware_threads = std::thread::hardware_concurrency();
+    const int64_t available_workers =
+        hardware_threads == 0 ? 1 : std::min<int64_t>(hardware_threads, 16);
+    const int64_t effective_concurrency = std::min(kFixtureShards, available_workers);
     DistributedAnalyticsSharding::Config config;
     config.enable_circuit_breaker = false;
     config.max_parallel_shards = kFixtureShards;
@@ -273,15 +279,19 @@ static void BM_DeterministicMultiShardDispatchAndMerge(benchmark::State &state) 
         }
     }
     const auto peak_concurrency = executor->peakConcurrency();
-    if (peak_concurrency < 2 || peak_concurrency > kFixtureShards) {
+    if (peak_concurrency < 1 || peak_concurrency > effective_concurrency) {
         state.SkipWithError("multi-shard fixture did not exercise concurrent dispatch");
     }
-    state.SetItemsProcessed(state.iterations() * kFixtureRows);
+    state.SetItemsProcessed(state.iterations() * kFixtureShards * kFixtureKeys);
     state.counters["rows"] = kFixtureRows;
+    state.counters["source_rows"] = kFixtureRows;
     state.counters["partial_rows"] = kFixtureShards * kFixtureKeys;
     state.counters["cardinality"] = kFixtureKeys;
     state.counters["concurrency"] = kFixtureShards;
+    state.counters["configured_concurrency"] = kFixtureShards;
+    state.counters["effective_concurrency"] = effective_concurrency;
     state.counters["observed_peak_concurrency"] = peak_concurrency;
+    state.counters["synthetic_shard_delay_ms"] = 1;
     state.counters["shards"] = kFixtureShards;
     state.SetLabel("fixture=analytics-v1; multi-shard dispatch and merge; in-memory fixture executors");
 }

@@ -109,10 +109,26 @@ TEST(DistributedMergeFixtureTest, DispatchesAndMergesAllDeterministicShards) {
     EXPECT_EQ(result.successful_shards, 4u);
     EXPECT_EQ(result.failure_class, "none");
     ASSERT_EQ(result.merged.rows.size(), 64u);
+    EXPECT_EQ(result.merged.total_rows, 64);
     EXPECT_DOUBLE_EQ(result.merged.grand_totals.at("total"), 4096.0);
     EXPECT_EQ(executor->calls.load(), 4);
+    ASSERT_EQ(result.shard_info.size(), 4u);
+    std::unordered_set<std::string> shard_ids;
+    std::unordered_set<std::string> keys;
+    for (const auto& shard : result.shard_info) {
+        EXPECT_TRUE(shard.success);
+        EXPECT_TRUE(shard.error.empty());
+        EXPECT_TRUE(shard_ids.insert(shard.shard_id).second);
+    }
     for (const auto& row : result.merged.rows) {
+        EXPECT_TRUE(keys.insert(std::get<std::string>(row.values.at("key"))).second);
         EXPECT_DOUBLE_EQ(std::get<double>(row.values.at("total")), 64.0);
+    }
+    for (int shard = 0; shard < 4; ++shard) {
+        EXPECT_EQ(shard_ids.count("fixture-" + std::to_string(shard)), 1u);
+    }
+    for (int key = 0; key < 64; ++key) {
+        EXPECT_EQ(keys.count(std::to_string(key)), 1u);
     }
 }
 
