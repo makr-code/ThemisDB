@@ -733,13 +733,18 @@ def test_cache_snapshot_inventory_detects_growth_without_timestamp_churn(tmp_pat
 
 
 @pytest.mark.parametrize(
-    ("name", "expected_count"),
-    [("build-wave-a-gpu.yml", 4), ("build-wave-b-transaction.yml", 6),
-     ("build-benchmarks.yml", 3)],
+    ("name", "expected_count", "share_across_jobs"),
+    [("build-wave-a-gpu.yml", 4, False),
+     ("build-wave-b-transaction.yml", 6, True),
+     ("build-benchmarks.yml", 3, False)],
 )
-def test_specialized_sccache_restore_prefixes_match_source_change_keys(name, expected_count):
+def test_specialized_sccache_restore_prefixes_match_source_change_keys(
+    name, expected_count, share_across_jobs
+):
     root = Path(__file__).resolve().parents[2]
-    workflow = yaml.safe_load((root / ".github/workflows" / name).read_text())
+    workflow = yaml.safe_load(
+        (root / ".github/workflows" / name).read_text(encoding="utf-8")
+    )
     count = 0
     for job_name, job in workflow["jobs"].items():
         for step in job.get("steps", []):
@@ -752,7 +757,10 @@ def test_specialized_sccache_restore_prefixes_match_source_change_keys(name, exp
             assert key.startswith(prefix), (name, job_name, key, prefix)
             assert "${{ runner.os }}" in prefix
             assert "${{ runner.arch }}" in prefix
-            assert "${{ github.job }}" in prefix
+            if share_across_jobs:
+                assert "${{ github.job }}" not in prefix
+            else:
+                assert "${{ github.job }}" in prefix
             assert "hashFiles" not in prefix
             # A source change must still restore the previous job/architecture cache.
             assert key.split("${{ hashFiles", 1)[0] == prefix
