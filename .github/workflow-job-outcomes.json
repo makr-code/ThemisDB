@@ -316,7 +316,7 @@
       },
       "phase4-benchmark-baseline": {
         "class": "error-issue",
-        "signature": "0a9c39d693c2971d"
+        "signature": "a5f9c85b0cc3fc03"
       },
       "publish-results": {
         "class": "error-summary",
@@ -434,7 +434,7 @@
       },
       "soc2-evidence": {
         "class": "error-summary",
-        "signature": "8ddb7dfc0bb5d47a"
+        "signature": "340dd0cad88d41af"
       }
     },
     "copilot-setup-steps.yml": {
@@ -1152,7 +1152,7 @@
     "msvc.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "d0e387e844a64546"
+        "signature": "7ba96a6b0644be0a"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1200,7 +1200,7 @@
       },
       "run-summary": {
         "class": "info-summary",
-        "signature": "0e2c0a6e84eef9f5"
+        "signature": "c5353328b4adec34"
       },
       "runtime-artifact-gate": {
         "class": "error-summary",
@@ -1624,7 +1624,7 @@
     "reusable-docker-image-platform.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "afb6468cba092cb1"
+        "signature": "445ca1335c9b971c"
       },
       "prepare-llm-model-cache": {
         "class": "error-summary",

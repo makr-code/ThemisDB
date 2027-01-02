@@ -9,7 +9,9 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include "security/pki_key_provider.h"
 #include "transaction/transaction_manager.h"
+#include "utils/audit_logger.h"
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
 #include <gtest/gtest.h>
@@ -231,12 +233,32 @@ protected:
         vector_ = std::make_shared<themis::VectorIndexManager>(*storage_);
         transactions_ = std::make_shared<themis::TransactionManager>(
             *storage_, *secondary_, *graph_, *vector_);
+        auto key_provider =
+            std::make_shared<themis::security::PKIKeyProvider>(
+                storage_, "route-authorization-ingress-test");
+        auto field_encryption =
+            std::make_shared<themis::FieldEncryption>(key_provider);
+        auto audit_signer =
+            std::make_shared<themis::utils::VCCPKIClient>(
+                themis::utils::PKIConfig{"route-authorization-ingress-test"});
+        themis::utils::AuditLoggerConfig audit_config;
+        audit_config.log_path = (path_ / "audit.jsonl").string();
+        audit_config.enable_hash_chain = false;
+        audit_config.encrypt_then_sign = false;
+        audit_config.enable_fsync = false;
+        auto audit_logger =
+            std::make_shared<themis::utils::AuditLogger>(
+                field_encryption, audit_signer, audit_config);
         themis::server::HttpServer::Config config;
         config.host = "127.0.0.1";
         config.port = 0;
         config.num_threads = 2;
         config.entity_tenant_id = "tenant-a";
         config.health_error_service_enabled = false;
+        config.audit_signer = audit_signer;
+        config.key_provider = key_provider;
+        config.field_encryption = field_encryption;
+        config.audit_logger = audit_logger;
         server_ = std::make_unique<themis::server::HttpServer>(
             config, storage_, secondary_, graph_, vector_, transactions_);
         auto& auth = Access::auth(*server_);

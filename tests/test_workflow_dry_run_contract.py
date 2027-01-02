@@ -426,6 +426,31 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             if step.get("name") == "Setup benchmark build environment"
         )
         self.assertIn("libgtest-dev", benchmark_deps["run"])
+        run_benchmark = next(
+            step for step in phase4["steps"]
+            if step.get("name") == "Run Phase 4 benchmark baseline"
+        )
+        self.assertIn(
+            '"$BUILD_DIR/bin/bench_transaction_phase4"',
+            run_benchmark["run"],
+        )
+
+        supply_chain = load_workflow("compliance-supply-chain.yml")
+        soc2 = supply_chain["jobs"]["soc2-evidence"]["steps"]
+        self.assertTrue(
+            any(
+                "git submodule update --init --depth 1 -- llama.cpp"
+                in step.get("run", "")
+                for step in soc2
+            )
+        )
+
+        msvc = load_workflow("msvc.yml")["jobs"]["analyze"]["steps"]
+        ensure_deps = next(
+            step for step in msvc if step.get("name") == "Ensure sccache is available"
+        )
+        self.assertIn("tbb", ensure_deps["run"])
+        self.assertIn("$hasTbb", ensure_deps["run"])
 
     def test_scheduled_coverage_push_failures_are_visible(self) -> None:
         workflow = load_workflow("coverage-report-nightly.yml")

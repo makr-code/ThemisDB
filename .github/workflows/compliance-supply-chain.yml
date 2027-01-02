@@ -583,6 +583,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Initialize pinned public llama.cpp submodule
+        run: git submodule update --init --depth 1 -- llama.cpp
+
       - name: Start ThemisDB container
         env:
           DOCKER_BUILDKIT: '1'

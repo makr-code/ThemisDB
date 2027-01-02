@@ -51,7 +51,9 @@
 
 // themis_storage - Storage engine and indexes
 #ifndef THEMIS_STORAGE_API
-#ifdef THEMIS_STORAGE_EXPORTS
+#if defined(THEMIS_STORAGE_STATIC)
+    #define THEMIS_STORAGE_API
+#elif defined(THEMIS_STORAGE_EXPORTS)
     #define THEMIS_STORAGE_API THEMIS_EXPORT_MACRO
 #else
     #define THEMIS_STORAGE_API THEMIS_IMPORT_MACRO
