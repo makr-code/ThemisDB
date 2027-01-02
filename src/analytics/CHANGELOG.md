@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-03-12"
-Last Updated: "2026-12-30"
+Last Updated: "2027-01-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,6 +31,12 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Added
+- Added deterministic `HashJoin`/`IntervalJoin` edge and stress fixtures plus
+  direct component build/probe benchmarks for #9454. Regression-driven fixes
+  length-frame string keys to prevent composite-key collisions and saturate
+  interval/retention arithmetic at timestamp extrema, including pruning at
+  `INT64_MAX`. These workloads do not establish production consumer wiring or
+  representative-hardware performance.
 - Exposed authenticated, bounded, tenant-scoped listing of internally created
   training-run metadata at `GET /api/v1/ml/artifacts/training-runs`. The route
   uses the existing artifact-read scope and explicitly marks dataset revision

@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -24,6 +25,23 @@ namespace analytics {
 // ============================================================================
 
 namespace {
+
+// Timestamp arithmetic must include the full int64 event-time domain.
+int64_t saturatingAdd(int64_t value, int64_t delta) {
+    constexpr auto min = std::numeric_limits<int64_t>::min();
+    constexpr auto max = std::numeric_limits<int64_t>::max();
+    if (delta > 0 && value > max - delta) return max;
+    if (delta < 0 && value < min - delta) return min;
+    return value + delta;
+}
+
+int64_t saturatingSubtract(int64_t value, int64_t delta) {
+    constexpr auto min = std::numeric_limits<int64_t>::min();
+    constexpr auto max = std::numeric_limits<int64_t>::max();
+    if (delta > 0 && value < min + delta) return min;
+    if (delta < 0 && value > max + delta) return max;
+    return value - delta;
+}
 
 /**
  * @brief Encode Value.
@@ -53,10 +71,13 @@ std::string encodeValue(const ColumnValue &v) {
             } else {
                 // std::string
                 std::string s = {};
-                s.reserve(2 + arg.size() );
+                s.reserve(1 + sizeof(uint64_t) + arg.size());
                 s += 'S';
+                // Length framing is unambiguous even when strings contain
+                // the composite separator, type tags, terminators or NUL.
+                const auto length = static_cast<uint64_t>(arg.size());
+                s.append(reinterpret_cast<const char*>(&length), sizeof(length));
                 s += arg;
-                s += '\x01'; // terminator
                 return s;
             }
         },
@@ -564,8 +585,8 @@ ColumnBatch IntervalJoin::probe(const ColumnBatch &probe_batch) {
         int64_t probe_ts = probe_time_data[r];
         min_probe_ts     = std::min(min_probe_ts, probe_ts);
 
-        int64_t lo = probe_ts - cfg_.before_ms;
-        int64_t hi = probe_ts + cfg_.after_ms;
+        int64_t lo = saturatingSubtract(probe_ts, cfg_.before_ms);
+        int64_t hi = saturatingAdd(probe_ts, cfg_.after_ms);
 
         // Binary-search lower bound.
         auto it_lo = std::lower_bound(build_buffer_.begin(), build_buffer_.end(), lo,
@@ -615,9 +636,9 @@ ColumnBatch IntervalJoin::probe(const ColumnBatch &probe_batch) {
     }
 
     // Prune build buffer beyond the retention window.
-    if (min_probe_ts != INT64_MAX) {
-        pruneBuildBuffer(min_probe_ts - cfg_.before_ms - cfg_.slack_ms);
-    }
+    // Nonempty probes were checked above; INT64_MAX is a valid minimum.
+    pruneBuildBuffer(saturatingSubtract(
+        saturatingSubtract(min_probe_ts, cfg_.before_ms), cfg_.slack_ms));
 
     // Materialise output ColumnBatch.
     const size_t n_out = out_rows.size();

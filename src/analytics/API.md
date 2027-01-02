@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-30"
+Last Updated: "2027-01-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -68,24 +68,33 @@ establish component behavior only, not host or query integration.
   already accepted earlier in that same batch remain in the join. Retrying
   the whole batch is therefore not an atomic retry contract. `probe()` returns
   a fully materialized `ColumnBatch`; duplicate build keys can multiply output
-  rows without an output limit.
+  rows without an output limit. Composite keys retain value types and frame
+  string lengths, so embedded separator and NUL bytes do not alias other keys.
 - `IntervalJoin` has no build-row or byte limit. `addBuildBatch()` accumulates
   rows until `probe()` prunes rows older than the current probe batch's
   minimum timestamp minus `before_ms` and `slack_ms`. A later out-of-order
   probe may need rows that an earlier future-time probe already pruned.
   Timestamp candidates are scanned before join-key filtering, and the complete
   result is materialized before return.
-- The implementation reads configured timestamps through `int64Data()` and
-  computes interval bounds using signed `int64_t` arithmetic. The constructor
-  checks that `time_column` is named, but does not validate its column type,
-  non-negative interval/slack values, or overflow. These inputs and late-probe
-  semantics need an explicit contract before the API can claim bounded,
-  deterministic streaming behavior.
+- Interval endpoints and retention arithmetic saturate at `INT64_MIN` and
+  `INT64_MAX`; both endpoints are inclusive. A probe timestamp of `INT64_MAX`
+  participates in pruning like any other timestamp. The implementation reads
+  configured timestamps through `int64Data()`; callers must supply non-null
+  Int64 timestamps and non-negative interval/slack values. The constructor
+  checks that `time_column` is named, but does not enforce those type/range
+  preconditions. Input validation and resource bounds remain open contracts.
+- Empty probes do not prune interval state. Empty build batches do not
+  initialize a build schema; a non-empty keyed interval probe before any non-empty
+  build batch throws `std::invalid_argument`, whereas a hash probe has no
+  build fields to emit. Late probes cannot recover previously pruned rows.
 
 The [roadmap](./ROADMAP.md#in-progress) tracks consumer discovery/removal,
-atomic build-batch outcomes, resource bounds, event-time semantics, and direct
-join workload evidence. There is currently no mapped `HashJoin` or
-`IntervalJoin` benchmark case in the analytics performance suite.
+atomic build-batch outcomes, resource bounds, and event-time semantics.
+[`test_streaming_join.cpp`](../../tests/analytics/test_streaming_join.cpp)
+provides deterministic component correctness and stress fixtures.
+[`bench_streaming_join.cpp`](../../benchmarks/analytics/bench_streaming_join.cpp)
+directly exercises both join APIs; these component workloads do not establish
+production integration or representative-hardware performance.
 
 ## ML and data-mining provider/consumer contracts
 

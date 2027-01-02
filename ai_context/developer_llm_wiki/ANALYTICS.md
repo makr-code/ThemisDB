@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2026-12-30"
+Last Updated: "2027-01-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,6 +40,18 @@ training data, model selection, or provenance automatically.
 Use the module [API map](../../src/analytics/API.md) and
 [architecture](../../src/analytics/ARCHITECTURE.md) for source-backed call
 boundaries and component limitations.
+
+## Streaming join component evidence
+
+Issue #9454 tracks deterministic `HashJoin` and `IntervalJoin` fixtures in
+[`test_streaming_join.cpp`](../../tests/analytics/test_streaming_join.cpp) and
+direct workloads in
+[`bench_streaming_join.cpp`](../../benchmarks/analytics/bench_streaming_join.cpp).
+See the module [performance expectations](../../src/analytics/PERFORMANCE_EXPECTATIONS.md)
+for workload and evidence limits. Component correctness and benchmark smoke
+runs do not establish a production consumer, representative-hardware throughput,
+or a release SLO; consumer discovery and resource bounds remain separate
+[roadmap](../../src/analytics/ROADMAP.md) items.
 
 ## AutoML artifact integration
 
