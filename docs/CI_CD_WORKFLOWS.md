@@ -105,6 +105,14 @@ Four orphan root benchmark copies with registered canonical module copies were
 removed rather than registered a second time. CMake/CTest benchmark coverage
 must remain 100% for canonical sources.
 
+The first rerun then exposed two fixture-bound failures: route authorization
+tests relied on HttpServer's operator-provisioned production audit anchor, and a
+header-only distributed-knowledge benchmark linked the entire runtime graph.
+The tests now inject a scoped non-chained audit logger, while the DK benchmark
+links only Google Benchmark and retains production code as a header-only
+contract input. These failures remain test/fixture evidence rather than
+fail-open runtime exceptions.
+
 Downstream publication workflows target named protected Environments and the
 reusable approval policy is designed to query the selected Environment before
 dispatch and fail closed on missing or weakened protection. The required

@@ -219,6 +219,21 @@ class CMakeRegistrationContracts(unittest.TestCase):
                 "defined(THEMIS_STORAGE_STATIC)",
                 (ROOT / relative).read_text(encoding="utf-8"),
             )
+        benchmarks = (ROOT / "benchmarks" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        standalone = benchmarks[
+            benchmarks.index('if(target_name STREQUAL "bench_dk_release_gates")'):
+            benchmarks.index("    # Propagate module-specific deps", 1)
+        ]
+        self.assertNotIn("_benchmark_runtime_target", standalone.split("else()", 1)[0])
+        self.assertIn("${BENCHMARK_LIBS}", standalone)
+
+        ingress = (
+            ROOT / "tests" / "server" / "test_route_authorization_ingress.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn("audit_config.enable_hash_chain = false", ingress)
+        self.assertIn("config.audit_logger = audit_logger", ingress)
 
     def test_docs_assistant_aql_integration_is_owned_by_llm_core(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(

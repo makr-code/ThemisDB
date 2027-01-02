@@ -128,21 +128,32 @@ function(themis_add_standard_benchmark target_name source_file)
             ${_benchmark_sources}
     )
 
-    set(_benchmark_runtime_target themis_core)
-    if(target_name STREQUAL "bench_changefeed_throughput" AND TARGET themis_storage)
-        set(_benchmark_runtime_target themis_storage)
-    endif()
+    if(target_name STREQUAL "bench_dk_release_gates")
+        # This benchmark exercises only the header-level distributed-knowledge
+        # contract and in-memory standard-library models. Linking the monolithic
+        # server core adds unrelated shared-library startup paths to a release
+        # gate and has caused clean benchmark consumers to exit before producing
+        # JSON evidence.
+        target_link_libraries(${target_name} PRIVATE
+            ${BENCHMARK_LIBS}
+        )
+    else()
+        set(_benchmark_runtime_target themis_core)
+        if(target_name STREQUAL "bench_changefeed_throughput" AND TARGET themis_storage)
+            set(_benchmark_runtime_target themis_storage)
+        endif()
 
-    target_link_libraries(${target_name} PRIVATE
-        ${_benchmark_runtime_target}
-        ${BENCHMARK_LIBS}
-        OpenSSL::SSL
-        OpenSSL::Crypto
-        spdlog::spdlog
-        nlohmann_json::nlohmann_json
-        RocksDB::rocksdb
-        Threads::Threads
-    )
+        target_link_libraries(${target_name} PRIVATE
+            ${_benchmark_runtime_target}
+            ${BENCHMARK_LIBS}
+            OpenSSL::SSL
+            OpenSSL::Crypto
+            spdlog::spdlog
+            nlohmann_json::nlohmann_json
+            RocksDB::rocksdb
+            Threads::Threads
+        )
+    endif()
 
     # Propagate module-specific deps for benchmarks that rely on plugin headers
     # (e.g. user_storage_encrypted uses include/user_storage_encrypted/*.hpp).

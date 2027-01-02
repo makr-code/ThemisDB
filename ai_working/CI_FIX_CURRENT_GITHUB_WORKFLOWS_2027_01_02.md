@@ -23,6 +23,9 @@ Human_Author: "ThemisDB Team"
 - Classify Syft first-party client components by ecosystem instead of comparing
   Maven/Rust packages to the C++ vcpkg inventory.
 - Install oneTBB in the Windows C++ analysis job when LLM is enabled.
+- Provision a scoped audit logger for route authorization fixtures.
+- Keep the distributed-knowledge release benchmark free of unrelated runtime
+  linkage.
 - Keep failed product tests fail-closed and document only verified workflow
   evidence.
 

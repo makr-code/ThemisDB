@@ -61,6 +61,13 @@ Status: Active
   before Mainline may dispatch Nightly, preventing empty exact-run reuse.
   Obsolete root benchmark duplicates are deleted; canonical module sources stay
   the only registered copies.
+- The first PR rerun also found fixture drift: route authorization tests built
+  HttpServer without host-owned audit dependencies, so AuditLogger correctly
+  failed on the absent external checkpoint anchor. The fixture now injects a
+  scoped non-chained logger. The distributed-knowledge gate benchmark is
+  header-only and now links Google Benchmark without the unrelated server
+  runtime graph, so its JSON result production no longer depends on production
+  shared-library initialization.
 
 ## CI/CD topology audit (2026-12-21)
 
