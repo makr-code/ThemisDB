@@ -461,7 +461,7 @@ class CMakeRegistrationContracts(unittest.TestCase):
             analytics.mkdir(parents=True)
             shutil.copyfile(ROOT / "tests" / "analytics" / "CMakeLists.txt",
                             analytics / "CMakeLists.txt")
-            for name in ("test_analytics_gap_closure.cpp", "test_streaming_join.cpp"):
+            for name in ("test_analytics_gap_closure.cpp",):
                 (analytics / name).touch()
             (source / "CMakeLists.txt").write_text(
                 f"""cmake_minimum_required(VERSION 3.20)
@@ -489,10 +489,9 @@ function(themis_register_module_focused_test)
 endfunction()
 add_subdirectory(analytics)
 get_target_property(gap_sources module_analytics_test_analytics_gap_closure_focused INTERFACE_SOURCES)
-get_target_property(join_sources module_analytics_test_streaming_join_focused INTERFACE_SOURCES)
 foreach(stem IN ITEMS expert_system_engine knowledge_base model_serving automl)
     set(impl "${{THEMIS_ROOT_DIR}}/src/analytics/${{stem}}.cpp")
-    if(NOT impl IN_LIST gap_sources OR impl IN_LIST join_sources)
+    if(NOT impl IN_LIST gap_sources)
         message(FATAL_ERROR "Incorrect analytics source registration: ${{impl}}")
     endif()
 endforeach()

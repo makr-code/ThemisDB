@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-30"
+Last Updated: "2027-01-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,7 +31,7 @@ with their respective modules.
 | Area | Main interfaces and implementations |
 |---|---|
 | Aggregation, OLAP, and columnar execution | `aggregation.*`, `olap.*`, `columnar_execution.*`, `jit_aggregation.*`, `incremental_view.*` |
-| Event streams | `streaming_window.*`, `streaming_join.*`, `cep_engine.*` |
+| Event streams | `streaming_window.*`, `cep_engine.*` |
 | Predictive analysis and model integration | `forecasting.*`, `anomaly_detection.*`, `automl.*`, `model_serving.*`, `ml_serving.*` |
 | Process, text, and knowledge analysis | `process_mining.*`, `process_pattern_matcher.*`, `nlp_text_analyzer.*`, `knowledge_base.*`, `expert_system_engine.*`, `llm_process_analyzer.*`, `lora_pattern_classifier.*` |
 | Export and distributed coordination | `analytics_export.*`, `arrow_export.*`, `arrow_flight.*`, `distributed_analytics.*` |
@@ -92,33 +92,6 @@ not establish automatic host wiring or a runtime result.
 - Query parsing, storage internals, server authentication, and authorization
   remain owned by their respective modules and integration boundaries.
 
-### Streaming join provider and consumer boundary
-
-`IStreamingJoin`, `HashJoin`, and `IntervalJoin` are in-memory
-`ColumnBatch` components declared in
-[`streaming_join.h`](../../include/analytics/streaming_join.h) and implemented
-in [`streaming_join.cpp`](streaming_join.cpp). A source search found no
-production caller of these exact classes under `src/` or `include/`; the
-`HashJoin` enum in the performance accelerator is a different query-operator
-representation. The focused join tests call these implementations directly,
-which does not establish query-engine, host, or release wiring.
-
-`HashJoin` retains projected build columns and a composite-key table. Its
-`max_build_rows` is opt-in (`0` means no row cap), and `probe()` materializes
-the full fan-out result. A failed capacity check can follow earlier rows from
-the same build batch already being appended. `IntervalJoin` retains build rows
-until a non-empty probe prunes by the minimum probe timestamp; it has no
-configured build-row/byte cap and also materializes the full result before
-returning. It scans timestamp candidates before filtering join keys. These
-contracts leave memory, output fan-out, key skew, and out-of-order probe
-behavior unbounded or underspecified.
-
-The existing [streaming roadmap](ROADMAP.md#in-progress) owns the bounded
-consumer/API decision and the missing limits, event-time, overflow, and
-benchmark evidence. If no supported consumer exists, assess removing this
-unused public surface rather than adding a pass-through wrapper or retaining
-an unneeded compatibility path.
-
 ## Sequenz (kritischer Ablauf)
 
 ```mermaid
@@ -127,11 +100,9 @@ sequenceDiagram
     participant D as DiffEngine
     participant Q as QueryEngine
     participant P as ProcessMining
-    participant J as Streaming joins
     H->>D: Construct when CDC dependencies initialize
     Q->>P: Construct for query LET expressions
     Note over H,P: Separate source-backed compositions
-    Note over J: No production caller found under src/ or include/
 ```
 
 **Kurzinterpretation:** The HTTP-to-diff and query-to-process-mining paths are

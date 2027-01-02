@@ -36,7 +36,6 @@
  *
  * Cross-links:
  *   include/analytics/streaming_window.h — IStreamingWindow, WindowResult
- *   src/analytics/streaming_join.cpp     — downstream consumer of window output
  *   tests/analytics/test_streaming_window.cpp — coverage
  *
  * Design notes:

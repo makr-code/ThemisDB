@@ -5,7 +5,7 @@
 - **Datum:** 2026-11-07
 - **Author:** ThemisDB Team
 - **Created:** 2026-11-07
-- **Last Updated:** 2026-12-18
+- **Last Updated:** 2027-01-02
 - **Status:** review
 - **Primary (Quelle der Wahrheit):** [ROADMAP.md](../../../ROADMAP.md), [FUTURE_ENHANCEMENTS.md](../../../FUTURE_ENHANCEMENTS.md)
 - **Bezug / Reference:** Issue #7189 — v2.4.0-alpha compendium sync
@@ -921,8 +921,6 @@ Die folgenden Komponenten wurden mit dem v1.9.x-Release (Commit 2026-04-12) in d
 | Feature | Modul | Status | Tests | Beschreibung |
 |---------|-------|--------|-------|-------------|
 | `ColumnarCache` | `storage/` | ✅ GA | CC-01..CC-12 | LRU-Eviction + PinGuard RAII, ≥ 10× Speedup |
-| `IStreamingJoin` / `HashJoin` | `analytics/` | ✅ GA | SJ-01..SJ-15 | Equi-Join, Inner/LeftOuter, composite keys |
-| `IntervalJoin` | `analytics/` | ✅ GA | SJ-01..SJ-15 | Zeitbasierter Event-Join, LRU-Pruning |
 
 ### Performance & Netzwerk
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2027-01-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,7 +24,7 @@ this document describes the header boundary, not a separate execution engine.
 |---|---|
 | Aggregation, shared errors, and execution limits | `aggregation.h`, `analytics_api_contract.h` |
 | OLAP, columnar execution, and incremental results | `olap.h`, `columnar_execution.h`, `jit_aggregation.h`, `incremental_view.h`, `result_aggregator.h`, `diff_engine.h`, `analytics_engine.h`, `time_series.h` |
-| Event processing | `cep_engine.h`, `streaming_window.h`, `streaming_join.h` |
+| Event processing | `cep_engine.h`, `streaming_window.h` |
 | Forecasting, anomaly detection, and model integration | `forecasting.h`, `anomaly_detection.h`, `automl.h`, `model_serving.h`, `ml_serving.h` |
 | Process, text, and knowledge analysis | `process_mining.h`, `process_pattern_matcher.h`, `llm_process_analyzer.h`, `lora_pattern_classifier.h`, `nlp_text_analyzer.h`, `knowledge_base.h`, `expert_system_engine.h` |
 | Export and shard coordination | `analytics_export.h`, `arrow_export.h`, `arrow_flight.h`, `distributed_analytics.h` |

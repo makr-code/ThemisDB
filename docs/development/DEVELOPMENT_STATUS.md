@@ -67,7 +67,6 @@ As of **2026-04-12 (UTC)**, the current released version of ThemisDB is **v1.8.0
 - **Search:** Additional HybridSearch and multi-modal search hardening.
 - **Server (MQTT, v1.9.0):** `MqttClientService` + `MqttCDCTransport`, Boost.Asio async I/O, RPCServiceRegistry integration.
 - **Prompt Library IO (v2.0.0):** `PromptLibraryBundle` with FNV-1a checksum, JSON+YAML export, A/B experiment framework.
-- **Analytics:** `IStreamingJoin` / `HashJoin` / `IntervalJoin` shipped ([#4576](https://github.com/makr-code/ThemisDB/issues/4576): composite-key hash table, inner/left-outer join, `IntervalJoin` with LRU pruning, 15 tests SJ-01…SJ-15) (2026-04-12).
 - **Storage:** `StreamingIngestManager` ([#4571](https://github.com/makr-code/ThemisDB/issues/4571): ring-buffer + flush-thread, ≥1 M events/s) and `ColumnarCache` ([#4572](https://github.com/makr-code/ThemisDB/issues/4572): LRU + PinGuard RAII) shipped (2026-04-12).
 - **Timeseries:** `TsStreamCursor` ([#4573](https://github.com/makr-code/ThemisDB/issues/4573): lazy paginated iterator, page_size=4 096) and `TSStore::putBatch` ([#4574](https://github.com/makr-code/ThemisDB/issues/4574): zero-copy batch write via single `WriteBatch`) shipped (2026-04-12).
 - **Temporal:** `TemporalCompressor` LZ4 support added ([#4575](https://github.com/makr-code/ThemisDB/issues/4575)) (2026-04-12).

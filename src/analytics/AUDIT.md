@@ -38,7 +38,6 @@ The following paths are examples from that audit, not a complete source inventor
 - src/analytics/olap.cpp
 - src/analytics/cep_engine.cpp
 - src/analytics/streaming_window.cpp
-- src/analytics/streaming_join.cpp
 - src/analytics/forecasting.cpp
 - src/analytics/anomaly_detection.cpp
 - src/analytics/model_serving.cpp

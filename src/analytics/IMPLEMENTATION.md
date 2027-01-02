@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-30"
+Last Updated: "2027-01-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,8 +21,7 @@ runtime implementations are in this directory; focused tests are under
 [`tests/analytics`](../../tests/analytics/). The module's main planes are:
 
 - aggregation and OLAP (`aggregation.*`, `olap.*`, `columnar_execution.*`);
-- streaming, windows, joins, and CEP (`streaming_window.*`,
-  `streaming_join.*`, `cep_engine.*`);
+- streaming, windows, and CEP (`streaming_window.*`, `cep_engine.*`);
 - predictive and ML integrations (`forecasting.*`, `anomaly_detection.*`,
   `model_serving.*`, `ml_serving.*`);
 - process analysis (`process_mining.*`, `process_pattern_matcher.*`);

@@ -468,7 +468,6 @@ list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*test_ingestion_quality_judge\\.cpp
 # Focused-only tests currently requiring dedicated link composition.
 # Keep them out of the monolithic themis_tests aggregate.
 list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*test_voice_security_features\\.cpp$")
-list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*test_streaming_join\\.cpp$")
 list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*test_auto_failover_manager\\.cpp$")
 list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*test_failover_chaos_scenarios\\.cpp$")
 list(FILTER ALL_TEST_SOURCES EXCLUDE REGEX ".*test_behavioral_anomaly_detector\\.cpp$")
@@ -8343,24 +8342,6 @@ set_tests_properties(ColumnarExecutionFocusedTests PROPERTIES
     LABELS "analytics;columnar;vectorized;focused;unit"
     TIMEOUT 120
 )
-
-# StreamingJoin focused tests (SJ-01 … SJ-15)
-set(_streaming_join_target module_analytics_test_streaming_join_focused)
-if(NOT TARGET ${_streaming_join_target})
-    message(FATAL_ERROR "Canonical streaming join test target is missing: ${_streaming_join_target}")
-endif()
-
-add_custom_target(test_streaming_join_focused)
-add_dependencies(test_streaming_join_focused ${_streaming_join_target})
-add_test(NAME StreamingJoinFocusedTests
-    COMMAND $<TARGET_FILE:${_streaming_join_target}>
-)
-set_tests_properties(StreamingJoinFocusedTests PROPERTIES
-    LABELS "analytics;streaming;join;performance;focused;unit"
-    TIMEOUT 120
-)
-
-message(STATUS "  StreamingJoin: HashJoin + IntervalJoin, inner/left-outer, LRU pruning, SJ-01..SJ-15")
 
 # JIT Aggregation focused tests
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/analytics/test_jit_aggregation.cpp")

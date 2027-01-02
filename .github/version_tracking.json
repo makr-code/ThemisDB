@@ -46727,14 +46727,6 @@
     "score": 100.0,
     "recent_commits": 0
   },
-  "include/analytics/streaming_join.h": {
-    "version": "0.0.551",
-    "last_update": "2027-01-01 18:26:25 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "include/api/aql_utils.h": {
     "version": "0.0.551",
     "last_update": "2027-01-01 18:26:25 UTC",
@@ -47319,14 +47311,6 @@
     "score": 100.0,
     "recent_commits": 0
   },
-  "src/analytics/streaming_join.cpp": {
-    "version": "0.0.551",
-    "last_update": "2027-01-01 18:26:33 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
   "src/ethics_ai/chain_visualizer.cpp": {
     "version": "0.0.551",
     "last_update": "2027-01-01 18:26:34 UTC",
@@ -47738,14 +47722,6 @@
   "tests/acceleration/test_vec_knn_insert.cpp": {
     "version": "0.0.551",
     "last_update": "2027-01-01 18:26:46 UTC",
-    "author": "github-actions[bot]",
-    "maturity_level": "🟢 PRODUCTION-READY",
-    "score": 100.0,
-    "recent_commits": 0
-  },
-  "tests/analytics/test_streaming_join.cpp": {
-    "version": "0.0.551",
-    "last_update": "2027-01-01 18:26:47 UTC",
     "author": "github-actions[bot]",
     "maturity_level": "🟢 PRODUCTION-READY",
     "score": 100.0,

@@ -68,7 +68,7 @@ the **analytics** module with external submodule filtering.
 - [x] Closed: `bounded_execution_policy_not_in_config` — `BoundedExecutionPolicy default_policy` added to `MLServingConfig`; `MLServingClient::infer(req)` routes through `infer(req, default_policy)` when the policy is constrained; `BoundedExecutionPolicy policy` added to `ExportOptions`; `IAnalyticsExporter::exportToFile(batch, path, options, policy)` resolves the effective policy as explicit-policy > options.policy; 15 focused regression tests added in `test_analytics_bounded_execution_policy.cpp` (BEP-01..BEP-15) (Completed 2026-08-19 Batch 6).
 
 **Batch 3 Wave Correlation (2026-08-14):**
-- **Wave B Gaps** (~300 IMPL gaps): OLAP optimization, streaming-join backpressure, model-serving circuit-breaker enhancement, distributed merge diagnostics
+- **Wave B Gaps** (~300 IMPL gaps): OLAP optimization, model-serving circuit-breaker enhancement, distributed merge diagnostics
 - **Wave B DOC Gaps** (~200): Performance tuning guide, failure-mode runbook, operator dashboard documentation
 - **Other IMPL Gaps** (~200): Iterator-invalidation fixes, O(N²) complexity reductions, transit-encryption enforcement
 - **Other DOC Gaps** (~2,800): Inline comments, algorithm documentation, integration notes

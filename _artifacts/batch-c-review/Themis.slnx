@@ -107,7 +107,6 @@
 		<BuildDependency Project="cmake/tests/analytics/module_analytics_test_process_discovery_conformance_focused.vcxproj"/>
 		<BuildDependency Project="cmake/tests/analytics/module_analytics_test_process_mining_llm_focused.vcxproj"/>
 		<BuildDependency Project="cmake/tests/analytics/module_analytics_test_process_pattern_matcher_focused.vcxproj"/>
-		<BuildDependency Project="cmake/tests/analytics/module_analytics_test_streaming_join_focused.vcxproj"/>
 		<BuildDependency Project="cmake/tests/analytics/module_analytics_test_streaming_window_focused.vcxproj"/>
 		<BuildDependency Project="cmake/tests/analytics/module_analytics_test_wave_next_analytics_hardening_focused.vcxproj"/>
 		<BuildDependency Project="cmake/tests/anomaly/module_anomaly_test_anomaly_detection_focused.vcxproj"/>
@@ -4222,26 +4221,6 @@
 		<BuildDependency Project="cmake/themis_transaction.vcxproj"/>
 	</Project>
 	<Project Path="cmake/tests/analytics/module_analytics_test_process_pattern_matcher_focused.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="4e4916b5-a63c-3ad9-8bb1-f3b7fefcb277">
-		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
-		<BuildDependency Project="cmake/src/agent_skills/themis_agent_skills.vcxproj"/>
-		<BuildDependency Project="cmake/themis_base.vcxproj"/>
-		<BuildDependency Project="cmake/themis_content.vcxproj"/>
-		<BuildDependency Project="cmake/themis_content_runtime.vcxproj"/>
-		<BuildDependency Project="cmake/themis_continuous_learning.vcxproj"/>
-		<BuildDependency Project="cmake/src/excerpt/themis_excerpt.vcxproj"/>
-		<BuildDependency Project="cmake/themis_geo.vcxproj"/>
-		<BuildDependency Project="cmake/themis_graph.vcxproj"/>
-		<BuildDependency Project="cmake/themis_ingestion.vcxproj"/>
-		<BuildDependency Project="cmake/themis_llm_api.vcxproj"/>
-		<BuildDependency Project="cmake/themis_network.vcxproj"/>
-		<BuildDependency Project="cmake/themis_query.vcxproj"/>
-		<BuildDependency Project="cmake/themis_security.vcxproj"/>
-		<BuildDependency Project="cmake/themis_shard_proto.vcxproj"/>
-		<BuildDependency Project="cmake/themis_storage.vcxproj"/>
-		<BuildDependency Project="cmake/themis_timeseries.vcxproj"/>
-		<BuildDependency Project="cmake/themis_transaction.vcxproj"/>
-	</Project>
-	<Project Path="cmake/tests/analytics/module_analytics_test_streaming_join_focused.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="9096264d-0bd6-3e5b-b85f-2ebe9194b557">
 		<BuildDependency Project="ZERO_CHECK.vcxproj"/>
 		<BuildDependency Project="cmake/src/agent_skills/themis_agent_skills.vcxproj"/>
 		<BuildDependency Project="cmake/themis_base.vcxproj"/>

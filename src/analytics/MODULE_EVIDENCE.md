@@ -112,7 +112,6 @@ the files cited in the historical evidence:
 |---|---|---|
 | test_analytics_memory_pool.cpp | Memory pool allocator | ✅ PASS |
 | test_automl.cpp | AutoML engine | ✅ Verified |
-| test_streaming_join.cpp | Streaming join operations | ✅ Verified |
 | test_olap_lru_cache.cpp | OLAP result caching | ✅ Verified |
 | test_expert_system_engine.cpp | Expert system logic | ✅ Verified |
 | test_model_serving.cpp | In-process model serving | ✅ Verified |

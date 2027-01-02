@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-18"
-Last Updated: "2026-12-18"
+Last Updated: "2027-01-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -666,8 +666,6 @@ Chapter 17.12.1.
 **IoUringBatchedSender:** Linux io_uring-backed batched network sender that submits multiple WireProtocolBatcher flush operations as a single `io_uring_enter()` syscall, reducing syscall count from O(N) to O(1) per round. Falls back to `writev(2)` when io_uring is unavailable. See Chapter 21.1.3.
 
 **ColumnarCache:** LRU in-memory cache for columnar `ColumnSegment` objects. Cached data is in the same layout as `ColumnBatch`, enabling zero-copy analytics access. Supports PinGuard RAII for eviction protection. See Chapter 15.13.1.
-
-**IStreamingJoin:** Interface for streaming join operators over `ColumnBatch` streams. Concrete implementations: `HashJoin` (equi-join, Inner/LeftOuter) and `IntervalJoin` (time-based event correlation). See Chapter 15.13.2.
 
 **AiHardwareDispatcher:** Universal AI-hardware dispatch layer that selects the best available backend at runtime following the priority chain: NPU → ONNX Runtime → GPU → CPU. Supports INT4/W4A8/W8A8 precision modes. See Chapter 16.11.
 
