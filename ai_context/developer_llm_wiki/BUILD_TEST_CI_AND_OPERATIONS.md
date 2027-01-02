@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2027-01-01"
+Last Updated: "2027-01-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,6 +49,18 @@ Status: Active
 - The sanitizer run ended with runner shutdown exit 143 rather than a compiler
   or sanitizer finding. This is infrastructure evidence only and must not be
   reported as a sanitizer pass.
+- On 2027-01-02, Mainline failed on two link boundaries: the modular network
+  target omitted `src/scraper/scraper_config.cpp`, and the Windows shared
+  storage module exceeded MSVC's 65,535-entry import-library limit. Windows
+  storage is therefore static while other module-platform combinations retain
+  their current linkage. Specialized workflow fixes also restored the Wave B
+  benchmark `bin/` path, valid `jq` OCI labels, SOC 2 `llama.cpp` initialization,
+  Syft language-aware SBOM filtering, and oneTBB for MSVC C++ analysis.
+- A release matrix runtime gate cannot report success when no package and
+  runtime-evidence artifacts exist. The summary checks both artifact classes
+  before Mainline may dispatch Nightly, preventing empty exact-run reuse.
+  Obsolete root benchmark duplicates are deleted; canonical module sources stay
+  the only registered copies.
 
 ## CI/CD topology audit (2026-12-21)
 

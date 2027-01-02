@@ -2086,6 +2086,8 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/ai/ai_plugin_generator.cpp>
     # Scraper plugin API handler used by HttpServer when scraper plugin is enabled.
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_PLUGIN_SCRAPER}>>:../src/server/scraper_plugin_api_handler.cpp>
+    # Canonical URL policy implementation required by ScraperPluginApiHandler.
+    $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_PLUGIN_SCRAPER}>>:../src/scraper/scraper_config.cpp>
     # Scraper metadata writer implementation required by ScraperPluginApiHandler.
     $<$<AND:$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>,$<BOOL:${THEMIS_PLUGIN_SCRAPER}>>:../src/scraper/scraper_metadata_writer.cpp>
     # Encrypted storage API handler implementation used by HttpServer.
@@ -2594,10 +2596,22 @@ function(themis_build_modular)
         list(APPEND _themis_storage_deps z)
     endif()
 
-    themis_add_module(storage
-        SOURCES ${THEMIS_STORAGE_SOURCES}
-        DEPENDENCIES ${_themis_storage_deps}
-    )
+    # MSVC cannot generate an import library for the storage DLL once its
+    # auto-exported symbol set exceeds the 65,535-entry COFF library limit.
+    # Keep the module static on Windows; the supported module consumers link
+    # it directly and do not expose a replacement storage DLL ABI.
+    if(MSVC)
+        themis_add_module(storage
+            SOURCES ${THEMIS_STORAGE_SOURCES}
+            DEPENDENCIES ${_themis_storage_deps}
+            STATIC_MODULE
+        )
+    else()
+        themis_add_module(storage
+            SOURCES ${THEMIS_STORAGE_SOURCES}
+            DEPENDENCIES ${_themis_storage_deps}
+        )
+    endif()
     if(THEMIS_ENABLE_DISKANN)
         target_compile_definitions(themis_storage PUBLIC THEMIS_ENABLE_DISKANN=1)
     endif()

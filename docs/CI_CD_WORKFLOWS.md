@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-06"
-Last Updated: "2027-01-01"
+Last Updated: "2027-01-02"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI Code 2; current update model unknown"
@@ -83,6 +83,27 @@ continues to require exact-run package identity and runtime evidence.
 The live job count includes five `status-mainline-*` projectors and their
 reusable job. The checked-in outcome manifest covers the same 114 workflows and
 427 top-level jobs and is drift-gated by the PR policy.
+
+The 2027-01-02 failure batch exposed seven concrete contract gaps:
+
+- Linux Mainline lacked the canonical scraper URL-policy implementation in the
+  network module, while Windows Mainline exceeded MSVC's 65,535-entry
+  import-library limit for the shared storage module.
+- Wave B executed the Phase 4 benchmark from an obsolete path instead of the
+  configured global `bin/` output directory.
+- Docker OCI label generation passed shell-escaped quotes into `jq` and
+  malformed the multi-line GitHub output delimiter.
+- The SOC 2 Docker context omitted the pinned public `llama.cpp` submodule.
+- The SBOM checker treated a first-party Rust crate without a purl as a C++
+  dependency because it did not inspect Syft language/type metadata.
+- The Windows Microsoft C++ analysis job enabled LLM but did not install oneTBB.
+- Release matrix summaries considered an all-missing package matrix a runtime
+  success; Nightly is now dispatched only when at least one package and one
+  packaged-runtime evidence artifact exist.
+
+Four orphan root benchmark copies with registered canonical module copies were
+removed rather than registered a second time. CMake/CTest benchmark coverage
+must remain 100% for canonical sources.
 
 Downstream publication workflows target named protected Environments and the
 reusable approval policy is designed to query the selected Environment before

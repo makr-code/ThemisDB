@@ -89,13 +89,48 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
     steps:
+      - name: Inventory validated package and runtime artifacts
+        id: release_gate_inventory
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v9.0.0
+        with:
+          script: |
+            const artifacts = await github.paginate(
+              github.rest.actions.listWorkflowRunArtifacts,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: context.runId,
+                per_page: 100,
+              },
+            );
+            const packages = artifacts.filter(
+              (artifact) => artifact.name.startsWith('packages-') && !artifact.expired,
+            );
+            const runtimeEvidence = artifacts.filter(
+              (artifact) => artifact.name.startsWith('packaged-runtime-smoke-') && !artifact.expired,
+            );
+            core.setOutput('package-count', String(packages.length));
+            core.setOutput('runtime-evidence-count', String(runtimeEvidence.length));
+
       - name: Expose packaged runtime gate result
         id: release_gate
         env:
-          RUNTIME_GATE_RESULT: ${{ needs.runtime-artifact-gate.result }}
-        run: echo "runtime_gate_result=${RUNTIME_GATE_RESULT}" >> "$GITHUB_OUTPUT"
+          RUNTIME_GATE_JOB_RESULT: ${{ needs.runtime-artifact-gate.result }}
+          PACKAGE_COUNT: ${{ steps.release_gate_inventory.outputs.package-count }}
+          RUNTIME_EVIDENCE_COUNT: ${{ steps.release_gate_inventory.outputs.runtime-evidence-count }}
+        shell: bash
+        run: |
+          if [[ "${RUNTIME_GATE_JOB_RESULT}" == "success" &&
+                "${PACKAGE_COUNT}" -gt 0 &&
+                "${RUNTIME_EVIDENCE_COUNT}" -gt 0 ]]; then
+            echo "runtime_gate_result=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No validated package/runtime-evidence pair was produced."
+            echo "runtime_gate_result=failure" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/checkout@v7
         with:

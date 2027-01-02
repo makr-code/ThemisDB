@@ -144,6 +144,7 @@ class CMakeRegistrationContracts(unittest.TestCase):
         )
         self.assertIn("return themis::llm::createLoRAOrchestrator();", query_source)
         self.assertNotIn("std::make_shared<themis::llm::lora::LoRAOrchestrator", query_source)
+
         with temporary_directory("themis-lora-link-") as directory:
             source = Path(directory)
             (source / "CMakeLists.txt").write_text(
@@ -195,6 +196,29 @@ class CMakeRegistrationContracts(unittest.TestCase):
                         check=True, text=True, capture_output=True,
                     )
                     subprocess.run([str(build / "demo")], check=True)
+
+    def test_modular_network_and_storage_link_contracts_are_complete_on_windows(self):
+        modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
+        self.assertIn(
+            "../src/scraper/scraper_config.cpp",
+            modular,
+        )
+        storage = modular[modular.index("    # MSVC cannot generate an import library"):]
+        self.assertIn("if(MSVC)", storage)
+        self.assertIn("STATIC_MODULE", storage[:storage.index("    if(THEMIS_ENABLE_DISKANN)")])
+
+        network = modular[modular.index("set(THEMIS_NETWORK_SOURCES"):]
+        network = network[:network.index("if(THEMIS_ENABLE_MCP)")]
+        self.assertIn("../src/scraper/scraper_config.cpp", network)
+        self.assertIn("../src/server/scraper_plugin_api_handler.cpp", network)
+        for relative in (
+            Path("include/themis/export.h"),
+            Path("include/themis/base/export.h"),
+        ):
+            self.assertIn(
+                "defined(THEMIS_STORAGE_STATIC)",
+                (ROOT / relative).read_text(encoding="utf-8"),
+            )
 
     def test_docs_assistant_aql_integration_is_owned_by_llm_core(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(

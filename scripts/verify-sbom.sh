@@ -30,7 +30,7 @@ fi
 echo "[verify-sbom] SBOM file:    ${SBOM_FILE}"
 echo "[verify-sbom] vcpkg.json:   ${VCPKG_JSON}"
 
-python3 - "${VCPKG_JSON}" "${SBOM_FILE}" <<'PYTHON'
+"${PYTHON:-python3}" - "${VCPKG_JSON}" "${SBOM_FILE}" <<'PYTHON'
 import json, sys
 
 vcpkg_json_path, sbom_file_path = sys.argv[1], sys.argv[2]
@@ -86,6 +86,20 @@ for comp in components:
 
     # Skip components from non-C++ ecosystems; they are not in vcpkg.json
     if any(purl.startswith(p) for p in NON_CPP_PURL_PREFIXES):
+        continue
+
+    properties = {
+        str(prop.get("name", "")).lower(): str(prop.get("value", "")).lower()
+        for prop in comp.get("properties", [])
+        if isinstance(prop, dict)
+    }
+    component_language = properties.get("syft:package:language", "")
+    component_type = properties.get("syft:package:type", "")
+    if component_language in {
+        "java", "javascript", "python", "ruby", "rust", "go", "swift", "dotnet",
+    } or component_type in {
+        "java-archive", "rust-crate", "javascript-package", "python-package",
+    }:
         continue
 
     # Skip GitHub Actions components detected from workflow files

@@ -1952,6 +1952,9 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertEqual(build["with"]["labels"], "${{ steps.oci-metadata.outputs.labels }}")
         self.assertIn("com.themisdb.release-notes=", oci["run"])
         self.assertIn("org.opencontainers.image.url=", oci["run"])
+        self.assertIn('startswith("v")', oci["run"])
+        self.assertNotIn(r'startswith(\"v\")', oci["run"])
+        self.assertNotIn(r'"v\" + . end', oci["run"])
         release_workflow = workflow("release-docker-image.yml")["jobs"]
         prepare = next(
             item["run"] for item in release_workflow["prepare-release-context"]["steps"]

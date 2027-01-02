@@ -538,7 +538,7 @@ jobs:
           mkdir -p "$BUILD_DIR/transaction-phase4-benchmark"
           lscpu > "$BUILD_DIR/transaction-phase4-benchmark/lscpu.txt"
           free -h > "$BUILD_DIR/transaction-phase4-benchmark/memory.txt"
-          "$BUILD_DIR/benchmarks/transaction/bench_transaction_phase4" \
+          "$BUILD_DIR/bin/bench_transaction_phase4" \
             --benchmark_min_time=0.2s \
             --benchmark_repetitions=5 \
             --benchmark_out="$BUILD_DIR/transaction-phase4-benchmark/phase4_baseline.json" \

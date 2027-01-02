@@ -445,7 +445,13 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         self.assertIn("No package artifact was produced for ${PLATFORM}", runtime_gate)
         self.assertIn("steps.packages.outputs.available == 'true'", runtime_gate)
         self.assertIn("runtime_gate_result: ${{ steps.release_gate.outputs.runtime_gate_result }}", run_summary)
-        self.assertIn("RUNTIME_GATE_RESULT: ${{ needs.runtime-artifact-gate.result }}", run_summary)
+        self.assertIn(
+            "RUNTIME_GATE_JOB_RESULT: ${{ needs.runtime-artifact-gate.result }}",
+            run_summary,
+        )
+        self.assertIn("PACKAGE_COUNT", run_summary)
+        self.assertIn("RUNTIME_EVIDENCE_COUNT", run_summary)
+        self.assertIn("artifact.name.startsWith('packaged-runtime-smoke-')", run_summary)
 
     def test_release_package_phase_survives_later_validation_failure(self) -> None:
         reusable = yaml.safe_load(
