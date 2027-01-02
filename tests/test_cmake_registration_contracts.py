@@ -306,6 +306,39 @@ class CMakeRegistrationContracts(unittest.TestCase):
             contents = cmake_file.read_text(encoding="utf-8")
             self.assertNotIn("streaming_join", contents, str(cmake_file))
 
+        active_generated_artifacts = (
+            (
+                ROOT / "src" / "analytics" / "DOXYGEN.md",
+                (
+                    "### test_streaming_join.cpp",
+                    "### themisdb::analytics::HashJoin",
+                    "### themisdb::analytics::IStreamingJoin",
+                    "### themisdb::analytics::IntervalJoin",
+                    "include/analytics/streaming_join.h",
+                    "tests/analytics/test_streaming_join.cpp",
+                ),
+            ),
+            (
+                ROOT
+                / "ai_context"
+                / "developer_llm_wiki"
+                / "SOURCE_MANIFEST.json",
+                ('"path": "include/analytics/streaming_join.h"',),
+            ),
+            (
+                ROOT
+                / "ai_context"
+                / "developer_llm_wiki"
+                / "SOLL_IST_GAP_REPORT.json",
+                ("tests/analytics/test_streaming_join.cpp",),
+            ),
+        )
+        for artifact, forbidden_markers in active_generated_artifacts:
+            self.assertTrue(artifact.exists(), str(artifact))
+            contents = artifact.read_text(encoding="utf-8")
+            for marker in forbidden_markers:
+                self.assertNotIn(marker, contents, f"{artifact}: {marker}")
+
     def test_optional_openmp_dependency_is_quiet_when_unavailable(self):
         dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
 
