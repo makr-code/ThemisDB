@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-27"
+Last Updated: "2027-01-02"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -485,11 +485,14 @@ Key config fields in `EmbeddedLLM::Config`:
 - `n_threads`
 - `enable_caching`
 - `enable_streaming`
+- `placement_request`
 - `enable_ethical_guidelines`
 - `ethical_guidelines_config`
 
 Important semantics:
 
+- a non-empty `model_path` requires an exact, complete `placement_request`;
+  `EmbeddedLLM` forwards that object unchanged to the loader;
 - model-load and backend errors are surfaced;
 - generation and embedding callbacks are explicit;
 - embedding requests never substitute synthetic vectors for model output.

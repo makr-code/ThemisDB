@@ -235,6 +235,28 @@ class CMakeRegistrationContracts(unittest.TestCase):
         self.assertIn("audit_config.enable_hash_chain = false", ingress)
         self.assertIn("config.audit_logger = audit_logger", ingress)
 
+        audit_hardening = (
+            ROOT / "tests" / "utils" / "test_utils_audit_logger_hardening.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn("makeSigner()", audit_hardening)
+        self.assertNotIn(
+            "std::shared_ptr<VCCPKIClient>{}",
+            audit_hardening,
+        )
+
+        tinyllama = (
+            ROOT / "tests" / "llm" / "test_llm_tinyllama_inference.cpp"
+        ).read_text(encoding="utf-8")
+        self.assertIn("cfg.placement_request =", tinyllama)
+        self.assertIn("cpuPlacementRequest", tinyllama)
+        embedded = (ROOT / "src" / "llm" / "embedded_llm.cpp").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            'load_config["placement_request"] = config.placement_request',
+            embedded,
+        )
+
     def test_docs_assistant_aql_integration_is_owned_by_llm_core(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(
             encoding="utf-8"

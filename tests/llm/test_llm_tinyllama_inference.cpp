@@ -31,6 +31,7 @@
 #include "llm/embedded_llm.h"
 #include "llm/llm_plugin_interface.h"
 #include "llm/lora_framework/llama_tokenizer.h"
+#include "utils/checksum_utils.h"
 
 #include <algorithm>
 #include <atomic>
@@ -42,6 +43,8 @@
 #include <numeric>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <spdlog/spdlog.h>
@@ -51,6 +54,52 @@ using namespace themis::llm::lora;
 using namespace std::chrono;
 
 // ─── Fixture ──────────────────────────────────────────────────────────────────
+
+static std::string modelDigest(const std::string& model_path) {
+    static std::mutex mutex;
+    static std::unordered_map<std::string, std::string> digests;
+    std::lock_guard lock(mutex);
+    auto existing = digests.find(model_path);
+    if (existing != digests.end()) {
+        return existing->second;
+    }
+    auto digest = themis::utils::calculateSHA256(model_path);
+    if (digest.size() != 64) {
+        digest = std::string(64, '0');
+    }
+    digests.emplace(model_path, digest);
+    return digest;
+}
+
+static nlohmann::json cpuPlacementRequest(
+        const std::string& model_path, std::uint32_t context_tokens,
+        std::uint32_t batch_size) {
+    return {
+        {"profile_id", "tinyllama-ci-cpu"},
+        {"model_id", std::filesystem::path(model_path).stem().string()},
+        {"artifact_sha256", modelDigest(model_path)},
+        {"quantization", "Q4_K_M"},
+        {"attention", "full"},
+        {"placement_profile", "cpu-dominant"},
+        {"kv_residency", "host-only"},
+        {"host", {
+            {"schema_version", 1},
+            {"generation", 1},
+            {"available_ram_bytes", 8ULL << 30},
+            {"available_vram_bytes", 0},
+            {"disk_io_budget_bytes", 8ULL << 30},
+            {"available_backends", nlohmann::json::array({"cpu"})},
+            {"devices", nlohmann::json::array()},
+            {"device_capacity", nlohmann::json::array()}}},
+        {"context_tokens", context_tokens},
+        {"output_tokens", 100},
+        {"batch_size", batch_size},
+        {"sequence_count", 1},
+        {"kv_cache_precision", "f16"},
+        {"devices", nlohmann::json::array()},
+        {"use_mmap", true},
+        {"use_mlock", false}};
+}
 
 class TinyLlamaInferenceTest : public ::testing::Test {
 protected:
@@ -92,6 +141,8 @@ protected:
         cfg.n_ctx                = 2048;
         cfg.n_threads            = 4;
         cfg.n_gpu_layers         = 0;    // CPU-only for portable CI
+        cfg.placement_request =
+            cpuPlacementRequest(model_path_, cfg.n_ctx, cfg.n_batch);
 
         llm_ = std::make_unique<EmbeddedLLM>(cfg);
     }
@@ -192,6 +243,8 @@ TEST_F(TinyLlamaInferenceTest, Infer03_ConcurrentBatch) {
         cfg.n_threads = 1;
         cfg.n_gpu_layers = 0;
         cfg.enable_ethical_guidelines = false;
+        cfg.placement_request =
+            cpuPlacementRequest(model_path_, cfg.n_ctx, cfg.n_batch);
 
         auto worker = std::make_unique<EmbeddedLLM>(cfg);
         worker->generate("Warm up TinyLlama.", /*max_tokens=*/1);
@@ -362,6 +415,8 @@ TEST_F(TinyLlamaInferenceTest, Infer09_MissingModelFallback) {
     cfg.model_path   = "/nonexistent/path/to/model.gguf";
     cfg.n_threads    = 1;
     cfg.n_gpu_layers = 0;
+    cfg.placement_request =
+        cpuPlacementRequest(cfg.model_path, cfg.n_ctx, cfg.n_batch);
 
     // Construction with missing model must not throw
     bool constructed = false;
