@@ -238,7 +238,7 @@ jobs:
         sudo apt-get install -y \
           cmake ninja-build g++-13 libfmt-dev libspdlog-dev nlohmann-json3-dev \
           libboost-filesystem-dev libboost-system-dev libcpp-httplib-dev \
-          libyaml-cpp-dev libgtest-dev libgmock-dev
+          libyaml-cpp-dev libtbb-dev libgtest-dev libgmock-dev
         git submodule update --init --depth 1 -- llama.cpp
       configure_command: |
         cmake -B /tmp/version-build \

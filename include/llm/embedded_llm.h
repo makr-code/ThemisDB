@@ -15,6 +15,7 @@
 #include "llm/ethical_guidelines_manager.h"
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -37,6 +38,12 @@ public:
         int n_threads = 4;             // CPU threads
         bool enable_caching = true;    // Response caching
         bool enable_streaming = false; // Default: no streaming
+        /**
+         * @brief Exact placement admission request forwarded unchanged to the
+         *        loader when model_path is non-empty.
+         * @note An empty value intentionally fails closed at load time.
+         */
+        nlohmann::json placement_request = nlohmann::json::object();
         
         // Ethical guidelines configuration
         bool enable_ethical_guidelines = true;  // Enable ethical guidelines system

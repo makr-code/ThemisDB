@@ -52,6 +52,11 @@ static AuditLoggerConfig makeConfig(const std::string& log_path) {
     return cfg;
 }
 
+static std::shared_ptr<VCCPKIClient> makeSigner() {
+    return std::make_shared<VCCPKIClient>(
+        PKIConfig{"audit-logger-hardening-test"});
+}
+
 class ScopedCerrCapture {
 public:
     ScopedCerrCapture()
@@ -172,7 +177,7 @@ TEST(AuditLoggerHardening, LogEventWritesToTempFileSuccessfully) {
     fs::remove(log_path);
 
     AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
-                       std::shared_ptr<VCCPKIClient>{},
+                       makeSigner(),
                        makeConfig(log_path));
     nlohmann::json ev;
     ev["type"] = "TEST_EVENT";
@@ -200,7 +205,7 @@ TEST(AuditLoggerHardening, BackendUnavailableReportsFailClosedWithoutThrow) {
 
     AuditLoggerConfig cfg = makeConfig(invalid_path);
     AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
-                       std::shared_ptr<VCCPKIClient>{},
+                       makeSigner(),
                        cfg);
 
     nlohmann::json ev;
@@ -232,7 +237,7 @@ TEST(AuditLoggerHardening, PersistenceFailureDiagnosticsRedactConfiguredPath) {
     fs::create_directory(inaccessible_target);
 
     AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
-                       std::shared_ptr<VCCPKIClient>{},
+                       makeSigner(),
                        makeConfig(inaccessible_target.string()));
 
     std::ostringstream spdlog_output;
@@ -262,7 +267,7 @@ TEST(AuditLoggerHardening, PersistenceFailureDiagnosticsRedactMixedSeparatorPath
     fs::create_directories(inaccessible_target);
 
     AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
-                       std::shared_ptr<VCCPKIClient>{},
+                       makeSigner(),
                        makeConfig(inaccessible_target.string()));
 
     std::ostringstream spdlog_output;
@@ -340,7 +345,7 @@ TEST(AuditLoggerHardening, ConcurrentWritersNoDataRace) {
     fs::remove(log_path);
 
     AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
-                       std::shared_ptr<VCCPKIClient>{},
+                       makeSigner(),
                        makeConfig(log_path));
 
     constexpr int kThreads = 8;
@@ -421,7 +426,7 @@ TEST(AuditLoggerHardening, RotationSkippedWhenMaxFileSizeZero) {
     cfg.max_file_size_bytes = 0; // disable rotation
 
     AuditLogger logger(std::shared_ptr<themis::FieldEncryption>{},
-                       std::shared_ptr<VCCPKIClient>{},
+                       makeSigner(),
                        cfg);
     // Write events beyond typical rotate threshold
     for (int i = 0; i < 50; ++i) {

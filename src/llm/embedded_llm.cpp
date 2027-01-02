@@ -172,7 +172,12 @@ EmbeddedLLM::EmbeddedLLM(const Config& config)
     
     // Load model
     if (!config.model_path.empty()) {
-        if (!wrapper_->loadModel(config.model_path)) {
+        nlohmann::json load_config = nlohmann::json::object();
+        if (config.placement_request.is_object() &&
+            !config.placement_request.empty()) {
+            load_config["placement_request"] = config.placement_request;
+        }
+        if (!wrapper_->loadModel(config.model_path, load_config)) {
             errors::logError(errors::ErrorCode::ERR_LLM_MODEL_LOAD_FAILED, config.model_path);
         } else {
             spdlog::info("EmbeddedLLM initialized with model: {}", config.model_path);

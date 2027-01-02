@@ -113,6 +113,22 @@ links only Google Benchmark and retains production code as a header-only
 contract input. These failures remain test/fixture evidence rather than
 fail-open runtime exceptions.
 
+Post-merge gates found two further fixture migrations required by fail-closed
+production contracts: utility audit tests still constructed `AuditLogger`
+without its PKI signer, and TinyLlama inference tests did not supply the exact
+digest-pinned placement request required by `ILLMPlugin::loadModel()`. The
+fixtures now provide those host-owned dependencies; `EmbeddedLLM::Config`
+forwards the supplied placement request unchanged instead of synthesizing or
+weakening admission.
+
+The RAG embedding-version and tenant-isolation reusable CMake gates now install
+oneTBB explicitly because their diagnostic CMake profiles enable LLM by
+default. Specialized lanes must declare every strict dependency; enabling a
+module through profile defaults is not an implicit system-package contract.
+Their Ubuntu yaml-cpp CONFIG package may export the historical `yaml-cpp`
+target, so CMake normalizes it to the canonical `yaml-cpp::yaml-cpp` target
+before Agent Skills is admitted.
+
 Downstream publication workflows target named protected Environments and the
 reusable approval policy is designed to query the selected Environment before
 dispatch and fail closed on missing or weakened protection. The required

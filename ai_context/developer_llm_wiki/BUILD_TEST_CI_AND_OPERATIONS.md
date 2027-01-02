@@ -68,6 +68,16 @@ Status: Active
   header-only and now links Google Benchmark without the unrelated server
   runtime graph, so its JSON result production no longer depends on production
   shared-library initialization.
+- Post-merge gates exposed the same migration requirement in audit and LLM
+  fixtures: AuditLogger construction now supplies a real PKI signer, and
+  `EmbeddedLLM::Config` carries the exact digest-pinned placement request used
+  by TinyLlama. Placement admission remains strict and is not reconstructed
+  internally from partial convenience settings.
+- The RAG embedding-version and tenant-isolation reusable CMake gates install
+  oneTBB explicitly. Diagnostic LLM-enabled profiles fail configure rather than
+  relying on an implicit developer dependency set.
+- System yaml-cpp CONFIG packages that export `yaml-cpp` are normalized to the
+  canonical `yaml-cpp::yaml-cpp` target before Agent Skills validation.
 
 ## CI/CD topology audit (2026-12-21)
 
