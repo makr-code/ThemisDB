@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-03-12"
-Last Updated: "2027-01-02"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,12 +29,6 @@ All notable changes to the analytics module are documented here.
 The format is based on Keep a Changelog.
 
 ## [Unreleased]
-
-### Removed
-- Removed the unused public `IStreamingJoin`, `HashJoin`, and `IntervalJoin`
-  surface, implementation, focused tests, and registrations. No compatibility
-  path is retained because no production caller or owning composition path was
-  found under `src/` or `include/`.
 
 ### Added
 - Exposed authenticated, bounded, tenant-scoped listing of internally created

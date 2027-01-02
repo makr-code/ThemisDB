@@ -284,60 +284,10 @@ class CMakeRegistrationContracts(unittest.TestCase):
                         )
                         if fixed:
                             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
                             subprocess.run([str(build / "demo")], check=True)
                         else:
                             self.assertNotEqual(result.returncode, 0)
                             self.assertIn("undefined reference", result.stdout + result.stderr)
-
-    def test_removed_analytics_streaming_join_has_no_registration(self):
-        removed_paths = (
-            ROOT / "include" / "analytics" / "streaming_join.h",
-            ROOT / "src" / "analytics" / "streaming_join.cpp",
-            ROOT / "tests" / "analytics" / "test_streaming_join.cpp",
-        )
-        for path in removed_paths:
-            self.assertFalse(path.exists(), str(path))
-
-        for cmake_file in (
-            ROOT / "tests" / "CMakeLists.txt",
-            ROOT / "tests" / "analytics" / "CMakeLists.txt",
-        ):
-            contents = cmake_file.read_text(encoding="utf-8")
-            self.assertNotIn("streaming_join", contents, str(cmake_file))
-
-        active_generated_artifacts = (
-            (
-                ROOT / "src" / "analytics" / "DOXYGEN.md",
-                (
-                    "### test_streaming_join.cpp",
-                    "### themisdb::analytics::HashJoin",
-                    "### themisdb::analytics::IStreamingJoin",
-                    "### themisdb::analytics::IntervalJoin",
-                    "include/analytics/streaming_join.h",
-                    "tests/analytics/test_streaming_join.cpp",
-                ),
-            ),
-            (
-                ROOT
-                / "ai_context"
-                / "developer_llm_wiki"
-                / "SOURCE_MANIFEST.json",
-                ('"path": "include/analytics/streaming_join.h"',),
-            ),
-            (
-                ROOT
-                / "ai_context"
-                / "developer_llm_wiki"
-                / "SOLL_IST_GAP_REPORT.json",
-                ("tests/analytics/test_streaming_join.cpp",),
-            ),
-        )
-        for artifact, forbidden_markers in active_generated_artifacts:
-            self.assertTrue(artifact.exists(), str(artifact))
-            contents = artifact.read_text(encoding="utf-8")
-            for marker in forbidden_markers:
-                self.assertNotIn(marker, contents, f"{artifact}: {marker}")
 
     def test_optional_openmp_dependency_is_quiet_when_unavailable(self):
         dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
@@ -511,7 +461,7 @@ class CMakeRegistrationContracts(unittest.TestCase):
             analytics.mkdir(parents=True)
             shutil.copyfile(ROOT / "tests" / "analytics" / "CMakeLists.txt",
                             analytics / "CMakeLists.txt")
-            for name in ("test_analytics_gap_closure.cpp",):
+            for name in ("test_analytics_gap_closure.cpp", "test_streaming_join.cpp"):
                 (analytics / name).touch()
             (source / "CMakeLists.txt").write_text(
                 f"""cmake_minimum_required(VERSION 3.20)
@@ -539,9 +489,10 @@ function(themis_register_module_focused_test)
 endfunction()
 add_subdirectory(analytics)
 get_target_property(gap_sources module_analytics_test_analytics_gap_closure_focused INTERFACE_SOURCES)
+get_target_property(join_sources module_analytics_test_streaming_join_focused INTERFACE_SOURCES)
 foreach(stem IN ITEMS expert_system_engine knowledge_base model_serving automl)
     set(impl "${{THEMIS_ROOT_DIR}}/src/analytics/${{stem}}.cpp")
-    if(NOT impl IN_LIST gap_sources)
+    if(NOT impl IN_LIST gap_sources OR impl IN_LIST join_sources)
         message(FATAL_ERROR "Incorrect analytics source registration: ${{impl}}")
     endif()
 endforeach()

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2027-01-02"
+Last Updated: "2026-12-04"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,6 +51,7 @@ behavior.
 | olap.cpp | OLAP query execution and aggregation paths |
 | cep_engine.cpp | event pattern processing and rule execution |
 | streaming_window.cpp | tumbling, sliding, session, and hopping windows |
+| streaming_join.cpp | stream join execution paths |
 | forecasting.cpp | time-series fit/predict/evaluate flows |
 | anomaly_detection.cpp | statistical and model-based anomaly scoring |
 | model_serving.cpp | in-process model registry and inference |
@@ -92,6 +93,12 @@ Out of scope:
 - analytics execution paths include both local and distributed orchestration surfaces.
 - export and serving integrations can return structured not-supported or dependency errors when optional backends are unavailable.
 - export, serving, and distributed result types expose `operation_id`, `correlation_id`, `failure_class`, and operator-facing hints for incident triage.
+- No production caller of the public `IStreamingJoin`, `HashJoin`, or
+  `IntervalJoin` classes was found under `src/` or `include/`; focused tests
+  exercise the components directly. Their build/output bounds and event-time
+  semantics remain open. See the [API contract](API.md), [architecture](ARCHITECTURE.md),
+  and [roadmap](ROADMAP.md); external consumer status and deployed behavior
+  were not verified.
 
 ## Security Hardening (2026-08-19)
 
@@ -101,7 +108,7 @@ Out of scope:
 
 **Historical production-readiness snapshot (Batch 3, 2026-08-14; not current release evidence):**
 - **Ready for production:** OLAP execution, tumbling/sliding/hopping/session windows, CEP rule matching, basic forecasting, anomaly detection
-- **Production-ready with limits:** Model serving (circuit breaker), distributed analytics (fault tolerance)
+- **Production-ready with limits:** Streaming join (backpressure), model serving (circuit breaker), distributed analytics (fault tolerance)
 - **Not yet production-ready:** Cross-cluster federated analytics (Wave B target Q4 2026), high-volume export with SLA guarantees (Wave B target Q4 2026)
 
 ---
@@ -112,6 +119,7 @@ Out of scope:
   - src/analytics/olap.cpp
   - src/analytics/cep_engine.cpp
   - src/analytics/streaming_window.cpp
+  - src/analytics/streaming_join.cpp
   - src/analytics/forecasting.cpp
   - src/analytics/anomaly_detection.cpp
   - src/analytics/model_serving.cpp

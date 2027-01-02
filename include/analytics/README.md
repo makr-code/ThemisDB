@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2027-01-02"
+Last Updated: "2026-10-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -25,7 +25,7 @@ share one namespace.
 |---|---|
 | Shared contracts and aggregation | [`aggregation.h`](aggregation.h), [`analytics_api_contract.h`](analytics_api_contract.h) |
 | OLAP and query execution | [`analytics_engine.h`](analytics_engine.h), [`columnar_execution.h`](columnar_execution.h), [`diff_engine.h`](diff_engine.h), [`incremental_view.h`](incremental_view.h), [`jit_aggregation.h`](jit_aggregation.h), [`olap.h`](olap.h), [`result_aggregator.h`](result_aggregator.h), [`time_series.h`](time_series.h) |
-| Streaming and event processing | [`cep_engine.h`](cep_engine.h), [`streaming_window.h`](streaming_window.h) |
+| Streaming and event processing | [`cep_engine.h`](cep_engine.h), [`streaming_join.h`](streaming_join.h), [`streaming_window.h`](streaming_window.h) |
 | Predictive, model, and process analysis | [`anomaly_detection.h`](anomaly_detection.h), [`automl.h`](automl.h), [`expert_system_engine.h`](expert_system_engine.h), [`forecasting.h`](forecasting.h), [`knowledge_base.h`](knowledge_base.h), [`llm_process_analyzer.h`](llm_process_analyzer.h), [`lora_pattern_classifier.h`](lora_pattern_classifier.h), [`ml_serving.h`](ml_serving.h), [`model_serving.h`](model_serving.h), [`nlp_text_analyzer.h`](nlp_text_analyzer.h), [`process_mining.h`](process_mining.h), [`process_pattern_matcher.h`](process_pattern_matcher.h) |
 | Export and distributed coordination | [`analytics_export.h`](analytics_export.h), [`arrow_export.h`](arrow_export.h), [`arrow_flight.h`](arrow_flight.h), [`distributed_analytics.h`](distributed_analytics.h) |
 | Resource and thread helpers | [`connection_guard.h`](connection_guard.h), [`thread_guard.h`](thread_guard.h) |

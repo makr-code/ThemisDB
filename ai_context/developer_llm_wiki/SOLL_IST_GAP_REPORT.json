@@ -739,7 +739,7 @@
         "gap_open": false
       },
       "release_gates": {
-        "related_tests": 48,
+        "related_tests": 49,
         "related_benchmarks": 14,
         "failing_tests": 0,
         "failing_benchmarks": 0,
@@ -787,6 +787,7 @@
           "tests/analytics/test_process_discovery_conformance.cpp",
           "tests/analytics/test_process_mining_llm.cpp",
           "tests/analytics/test_process_pattern_matcher.cpp",
+          "tests/analytics/test_streaming_join.cpp",
           "tests/analytics/test_streaming_window.cpp",
           "tests/analytics/test_wave_next_analytics_hardening.cpp",
           "tests/graph/test_graph_analytics.cpp",

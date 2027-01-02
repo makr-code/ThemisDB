@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2027-01-02"
+Last Updated: "2026-10-31"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,10 +34,10 @@ Tracks public analytics API contract stability, header-level coverage work, and 
 
 ## Current Status
 
-There are 30 top-level analytics headers in the current include tree. The
+There are 31 top-level analytics headers in the current include tree. The
 [header map](./README.md#header-map) is the source-local index; exact declarations
 and namespaces are defined by each header. Public entry points cover OLAP,
-columnar/JIT execution, CEP, streaming windows, forecasting, anomaly
+columnar/JIT execution, CEP, streaming joins/windows, forecasting, anomaly
 detection, AutoML, ML serving, NLP, process mining, Arrow export, and
 distributed analytics coordination.
 
@@ -46,7 +46,7 @@ distributed analytics coordination.
 ## Completed ✅
 
 - [x] `olap.h`, `columnar_execution.h`, `jit_aggregation.h` — OLAP and vectorised-execution contract
-- [x] `cep_engine.h`, `streaming_window.h` — CEP and streaming surfaces
+- [x] `cep_engine.h`, `streaming_window.h`, `streaming_join.h` — CEP and streaming surfaces
 - [x] `forecasting.h`, `anomaly_detection.h`, `diff_engine.h` — predictive and diff surfaces
 - [x] `automl.h`, `ml_serving.h`, `model_serving.h` — AutoML and model-serving lifecycle
 - [x] `nlp_text_analyzer.h`, `knowledge_base.h`, `expert_system_engine.h` — NLP and knowledge surfaces

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2027-01-02"
+Last Updated: "2026-12-30"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,7 +32,6 @@ training data, model selection, or provenance automatically.
 |---|---|
 | OLAP and aggregation | Analytics execution APIs provide aggregation and query execution; callers supply authorized inputs and interpret the declared result/status. |
 | Streaming windows and CEP | Component APIs process events and patterns. A component's existence does not prove a production transport or query caller is wired. |
-| Retired streaming joins | `IStreamingJoin`, `HashJoin`, and `IntervalJoin` were removed because no production caller or owning composition path existed; no compatibility wrapper is retained. |
 | Forecasting and anomaly detection | In-process providers fit or score data supplied by the caller. Serialized model state does not itself provide durable model identity or dataset lineage. |
 | Process mining | Analytics provides extraction/discovery APIs; caller-supplied collection access and authorization remain part of the boundary. Returned results do not carry an authoritative source revision. |
 | Model serving | `ModelServingEngine` is an in-memory registry and inference/cache layer, not durable lifecycle storage. External ML serving is a separate configured backend boundary. |

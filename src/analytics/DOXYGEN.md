@@ -179,12 +179,15 @@ Exact model backend not verifiable from final document text alone.
 - themisdb::analytics::ExpertSystemEngine
 - themisdb::analytics::FilterOperator
 - themisdb::analytics::ForecastModel
+- themisdb::analytics::HashJoin
 - themisdb::analytics::HoppingWindow
 - themisdb::analytics::IMLServingBackend
+- themisdb::analytics::IStreamingJoin
 - themisdb::analytics::InProcessArrowFlightClient
 - themisdb::analytics::InProcessArrowFlightServer
 - themisdb::analytics::IncrementalView
 - themisdb::analytics::IncrementalViewManager
+- themisdb::analytics::IntervalJoin
 - themisdb::analytics::JITAggregationCompiler
 - themisdb::analytics::JITAggregationCompiler::Impl
 - themisdb::analytics::KnowledgeBase
@@ -370,10 +373,13 @@ Exact model backend not verifiable from final document text alone.
 - themisdb::analytics::ForecastModel::ModelInfo
 - themisdb::analytics::ForecastPoint
 - themisdb::analytics::GoalResult
+- themisdb::analytics::HashJoin::Config
 - themisdb::analytics::HoppingWindow::InternalWindow
 - themisdb::analytics::HoppingWindowConfig
 - themisdb::analytics::HornClause
 - themisdb::analytics::IncrementalView::AggState
+- themisdb::analytics::IntervalJoin::BuildRow
+- themisdb::analytics::IntervalJoin::Config
 - themisdb::analytics::JITAggregationCompiler::Config
 - themisdb::analytics::JITAggregationCompiler::Stats
 - themisdb::analytics::LoRAPatternClassifierConfig
@@ -8069,6 +8075,131 @@ Exact model backend not verifiable from final document text alone.
   - `acts` (const std::vector< std::string > &): n/a
   - `edges` (const std::vector< std::pair< std::string, std::string > > &): n/a
 
+### test_streaming_join.cpp
+
+#### `TEST(StreamingJoinTest, SJ01_HashJoinEmptyProbe)`
+- Source: `tests/analytics/test_streaming_join.cpp`:72
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ01_HashJoinEmptyProbe): n/a
+
+#### `TEST(StreamingJoinTest, SJ02_HashJoinInnerBasic)`
+- Source: `tests/analytics/test_streaming_join.cpp`:87
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ02_HashJoinInnerBasic): n/a
+
+#### `TEST(StreamingJoinTest, SJ03_HashJoinLeftOuter)`
+- Source: `tests/analytics/test_streaming_join.cpp`:114
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ03_HashJoinLeftOuter): n/a
+
+#### `TEST(StreamingJoinTest, SJ04_HashJoinFanOut)`
+- Source: `tests/analytics/test_streaming_join.cpp`:135
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ04_HashJoinFanOut): n/a
+
+#### `TEST(StreamingJoinTest, SJ05_HashJoinReset)`
+- Source: `tests/analytics/test_streaming_join.cpp`:156
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ05_HashJoinReset): n/a
+
+#### `TEST(StreamingJoinTest, SJ06_HashJoinMultiBuildBatch)`
+- Source: `tests/analytics/test_streaming_join.cpp`:175
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ06_HashJoinMultiBuildBatch): n/a
+
+#### `TEST(StreamingJoinTest, SJ07_HashJoinMaxBuildRows)`
+- Source: `tests/analytics/test_streaming_join.cpp`:191
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ07_HashJoinMaxBuildRows): n/a
+
+#### `TEST(StreamingJoinTest, SJ08_HashJoinEmptyKeysThrows)`
+- Source: `tests/analytics/test_streaming_join.cpp`:206
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ08_HashJoinEmptyKeysThrows): n/a
+
+#### `TEST(StreamingJoinTest, SJ09_IntervalJoinBasicInner)`
+- Source: `tests/analytics/test_streaming_join.cpp`:214
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ09_IntervalJoinBasicInner): n/a
+
+#### `TEST(StreamingJoinTest, SJ10_IntervalJoinLeftOuter)`
+- Source: `tests/analytics/test_streaming_join.cpp`:239
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ10_IntervalJoinLeftOuter): n/a
+
+#### `TEST(StreamingJoinTest, SJ11_IntervalJoinAsymmetric)`
+- Source: `tests/analytics/test_streaming_join.cpp`:258
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ11_IntervalJoinAsymmetric): n/a
+
+#### `TEST(StreamingJoinTest, SJ12_IntervalJoinReset)`
+- Source: `tests/analytics/test_streaming_join.cpp`:287
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ12_IntervalJoinReset): n/a
+
+#### `TEST(StreamingJoinTest, SJ13_IntervalJoinPruning)`
+- Source: `tests/analytics/test_streaming_join.cpp`:303
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ13_IntervalJoinPruning): n/a
+
+#### `TEST(StreamingJoinTest, SJ14_IntervalJoinMissingTimeColumnThrows)`
+- Source: `tests/analytics/test_streaming_join.cpp`:334
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ14_IntervalJoinMissingTimeColumnThrows): n/a
+
+#### `TEST(StreamingJoinTest, SJ15_HashJoinSelectProjection)`
+- Source: `tests/analytics/test_streaming_join.cpp`:344
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StreamingJoinTest): n/a
+  - `<unnamed>` (SJ15_HashJoinSelectProjection): n/a
+
+#### `ColumnBatch makeIdNameBatch(const std::vector< std::pair< int64_t, std::string > > &rows)`
+- Source: `tests/analytics/test_streaming_join.cpp`:23
+- Brief: Build a ColumnBatch with int64 "id" and string "name" columns.
+- Parameters:
+  - `rows` (const std::vector< std::pair< int64_t, std::string > > &): n/a
+
+#### `ColumnBatch makeIdScoreBatch(const std::vector< std::pair< int64_t, int64_t > > &rows)`
+- Source: `tests/analytics/test_streaming_join.cpp`:37
+- Brief: Build a ColumnBatch with int64 "id" and int64 "score" columns.
+- Parameters:
+  - `rows` (const std::vector< std::pair< int64_t, int64_t > > &): n/a
+
+#### `ColumnBatch makeTimestampBatch(const std::vector< std::tuple< int64_t, int64_t, std::string > > &rows)`
+- Source: `tests/analytics/test_streaming_join.cpp`:51
+- Brief: Build a ColumnBatch with int64 "id", int64 "ts", and string "val" columns.
+- Parameters:
+  - `rows` (const std::vector< std::tuple< int64_t, int64_t, std::string > > &): n/a
+
 ### test_streaming_window.cpp
 
 #### `TEST(BugfixTest, DistinctCountIgnoresMissingField)`
@@ -15355,6 +15486,106 @@ Exact model backend not verifiable from final document text alone.
 - Parameters:
   - `k` (const FitCacheKey &): n/a
 
+### themisdb::analytics::HashJoin
+
+#### `HashJoin(Config config)`
+- Source: `include/analytics/streaming_join.h`:95
+- Brief: Hash Join.
+- Parameters:
+  - `config` (Config): Input parameter.
+- Return: Return value.
+- Details: config Input parameter. Return value.
+
+#### `HashJoin(HashJoin &&) noexcept=default`
+- Source: `include/analytics/streaming_join.h`:101
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (HashJoin &&): n/a
+
+#### `HashJoin(const HashJoin &)=delete`
+- Source: `include/analytics/streaming_join.h`:99
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const HashJoin &): n/a
+
+#### `bool addBuildBatch(const ColumnBatch &batch)`
+- Source: `include/analytics/streaming_join.h`:112
+- Brief: Add Build Batch.
+- Parameters:
+  - `batch` (const ColumnBatch &): Input parameter.
+- Return: True when the operation succeeds.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: batch Input parameter. True when the operation succeeds. batch Input parameter. True when the operation succeeds. std::invalid_argument if an error occurs. Calls: rowCount(), empty(), columnCount(), getColumnAt(), push_back(), name(), type(), getColumn().
+
+#### `void appendNullRow(std::vector< std::shared_ptr< Column > > &cols, const std::vector< std::string > &names) const`
+- Source: `include/analytics/streaming_join.h`:175
+- Brief: Append Null Row.
+- Parameters:
+  - `cols` (std::vector< std::shared_ptr< Column > > &): Input/output parameter.
+  - `names` (const std::vector< std::string > &): Input parameter.
+- Details: cols Input/output parameter. names Input parameter.
+
+#### `bool build(It begin, It end)`
+- Source: `include/analytics/streaming_join.h`:122
+- Brief: Build.
+- Parameters:
+  - `begin` (It): Input parameter.
+  - `end` (It): Input parameter.
+- Return: True when the operation succeeds.
+- Details: begin Input parameter. end Input parameter. True when the operation succeeds. Calls: addBuildBatch().
+
+#### `size_t buildSideSize() const noexcept override`
+- Source: `include/analytics/streaming_join.h`:137
+- Brief: n/a
+- Parameters: none
+
+#### `ColumnValue getVal(const Column &col, size_t row) const`
+- Source: `include/analytics/streaming_join.h`:168
+- Brief: Get Val.
+- Parameters:
+  - `col` (const Column &): Input parameter.
+  - `row` (size_t): Input parameter.
+- Return: Return value.
+- Details: col Input parameter. row Input parameter. Return value.
+
+#### `CompositeKey makeKey(const std::vector< std::shared_ptr< Column > > &cols, const std::vector< size_t > &key_col_indices, size_t row) const`
+- Source: `include/analytics/streaming_join.h`:158
+- Brief: Make Key.
+- Parameters:
+  - `cols` (const std::vector< std::shared_ptr< Column > > &): Input parameter.
+  - `key_col_indices` (const std::vector< size_t > &): Input parameter.
+  - `row` (size_t): Input parameter.
+- Return: Return value.
+- Details: cols Input parameter. key_col_indices Input parameter. row Input parameter. Return value.
+
+#### `HashJoin & operator=(const HashJoin &)=delete`
+- Source: `include/analytics/streaming_join.h`:100
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const HashJoin &): n/a
+
+#### `ColumnBatch probe(const ColumnBatch &probe) override`
+- Source: `include/analytics/streaming_join.h`:135
+- Brief: Probe.
+- Parameters:
+  - `probe` (const ColumnBatch &): n/a
+- Return: Return value.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: probe_batch Input parameter. Return value. std::invalid_argument if an error occurs. Calls: empty(), reserve(), columnCount(), push_back(), getColumnAt(), back(), name(), size().
+
+#### `void reset() override`
+- Source: `include/analytics/streaming_join.h`:136
+- Brief: Reset the modification detection flag.
+- Parameters: none
+- Details: Calls: clear().
+
+#### `~HashJoin() override=default`
+- Source: `include/analytics/streaming_join.h`:96
+- Brief: n/a
+- Parameters: none
+
 ### themisdb::analytics::HoppingWindow
 
 #### `HoppingWindow(const HoppingWindow &)=delete`
@@ -15476,6 +15707,31 @@ Exact model backend not verifiable from final document text alone.
 #### `~IMLServingBackend()=default`
 - Source: `include/analytics/ml_serving.h`:133
 - Brief: IMLServing Backend.
+- Parameters: none
+- Return: Return value.
+- Details: Return value.
+
+### themisdb::analytics::IStreamingJoin
+
+#### `size_t buildSideSize() const noexcept=0`
+- Source: `include/analytics/streaming_join.h`:55
+- Brief: n/a
+- Parameters: none
+
+#### `ColumnBatch probe(const ColumnBatch &probe)=0`
+- Source: `include/analytics/streaming_join.h`:48
+- Brief: n/a
+- Parameters:
+  - `probe` (const ColumnBatch &): n/a
+
+#### `void reset()=0`
+- Source: `include/analytics/streaming_join.h`:53
+- Brief: Reset the modification detection flag.
+- Parameters: none
+
+#### `~IStreamingJoin()=default`
+- Source: `include/analytics/streaming_join.h`:46
+- Brief: IStreaming Join.
 - Parameters: none
 - Return: Return value.
 - Details: Return value.
@@ -15832,6 +16088,104 @@ Exact model backend not verifiable from final document text alone.
 
 #### `~IncrementalViewManager()`
 - Source: `include/analytics/incremental_view.h`:300
+- Brief: n/a
+- Parameters: none
+
+### themisdb::analytics::IntervalJoin
+
+#### `IntervalJoin(Config config)`
+- Source: `include/analytics/streaming_join.h`:216
+- Brief: Interval Join.
+- Parameters:
+  - `config` (Config): Input parameter.
+- Return: Return value.
+- Details: config Input parameter. Return value.
+
+#### `IntervalJoin(const IntervalJoin &)=delete`
+- Source: `include/analytics/streaming_join.h`:219
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const IntervalJoin &): n/a
+
+#### `void addBuildBatch(const ColumnBatch &batch)`
+- Source: `include/analytics/streaming_join.h`:230
+- Brief: Add Build Batch.
+- Parameters:
+  - `batch` (const ColumnBatch &): Input parameter.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: batch Input parameter. batch Input parameter. std::invalid_argument if an error occurs. Calls: rowCount(), empty(), columnCount(), push_back(), getColumnAt(), name(), findColumnIndex(), int64Data().
+
+#### `size_t buildSideSize() const noexcept override`
+- Source: `include/analytics/streaming_join.h`:238
+- Brief: n/a
+- Parameters: none
+
+#### `ColumnValue getVal(const Column &col, size_t row) const`
+- Source: `include/analytics/streaming_join.h`:269
+- Brief: Get Val.
+- Parameters:
+  - `col` (const Column &): Input parameter.
+  - `row` (size_t): Input parameter.
+- Return: Return value.
+- Details: col Input parameter. row Input parameter. Return value.
+
+#### `std::string makeKey(const BuildRow &row, const std::vector< size_t > &key_col_indices) const`
+- Source: `include/analytics/streaming_join.h`:276
+- Brief: Make Key.
+- Parameters:
+  - `row` (const BuildRow &): Input parameter.
+  - `key_col_indices` (const std::vector< size_t > &): Input parameter.
+- Return: Return value.
+- Details: row Input parameter. key_col_indices Input parameter. Return value.
+
+#### `std::string makeProbeKey(const std::vector< std::shared_ptr< Column > > &probe_cols, const std::vector< size_t > &key_col_indices, size_t row) const`
+- Source: `include/analytics/streaming_join.h`:285
+- Brief: Make Probe Key.
+- Parameters:
+  - `probe_cols` (const std::vector< std::shared_ptr< Column > > &): Input parameter.
+  - `key_col_indices` (const std::vector< size_t > &): Input parameter.
+  - `row` (size_t): Input parameter.
+- Return: Return value.
+- Details: probe_cols Input parameter. key_col_indices Input parameter. row Input parameter. Return value.
+
+#### `IntervalJoin & operator=(const IntervalJoin &)=delete`
+- Source: `include/analytics/streaming_join.h`:220
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const IntervalJoin &): n/a
+
+#### `ColumnBatch probe(const ColumnBatch &probe) override`
+- Source: `include/analytics/streaming_join.h`:236
+- Brief: Probe.
+- Parameters:
+  - `probe` (const ColumnBatch &): n/a
+- Return: Return value.
+- Throws:
+  - std::invalid_argument: if an error occurs.
+- Details: probe_batch Input parameter. Return value. std::invalid_argument if an error occurs. Calls: rowCount(), sortBuildBuffer(), findColumnIndex(), empty(), columnCount(), push_back(), getColumnAt(), back().
+
+#### `void pruneBuildBuffer(int64_t min_keep_ms)`
+- Source: `include/analytics/streaming_join.h`:261
+- Brief: Prune Build Buffer.
+- Parameters:
+  - `min_keep_ms` (int64_t): Input parameter.
+- Details: min_keep_ms Input parameter. min_keep_ms Input parameter. Calls: std::lower_bound(), begin(), end(), erase().
+
+#### `void reset() override`
+- Source: `include/analytics/streaming_join.h`:237
+- Brief: Reset the modification detection flag.
+- Parameters: none
+- Details: Calls: clear().
+
+#### `void sortBuildBuffer()`
+- Source: `include/analytics/streaming_join.h`:256
+- Brief: Sort Build Buffer.
+- Parameters: none
+- Details: Calls: std::sort(), begin(), end().
+
+#### `~IntervalJoin() override=default`
+- Source: `include/analytics/streaming_join.h`:217
 - Brief: n/a
 - Parameters: none
 

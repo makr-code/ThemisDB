@@ -2,7 +2,7 @@
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
   "generated_at": "2026-12-31T08:02:01+00:00",
-  "source_count": 9765,
+  "source_count": 9766,
   "sources": [
     {
       "path": ".github/workflows/benchmark-gate.yml",
@@ -40463,6 +40463,13 @@
       "size": 4963,
       "sha256": "8bd94b35c43aaafb311ef3f66e02db7820c90b7e23ea88a70cb73e879746524d",
       "modified_utc": "2026-12-13T11:22:13+00:00"
+    },
+    {
+      "path": "include/analytics/streaming_join.h",
+      "category": "modules_and_api",
+      "size": 8665,
+      "sha256": "3a6d3f94c8a1c9f6ff3d5a2151dd3c6a7c6ec50f78b18ee24fcf275318fed3c8",
+      "modified_utc": "2026-12-21T10:40:54+00:00"
     },
     {
       "path": "include/analytics/streaming_window.h",

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2025-11-17
-Last Updated: 2027-01-02
+Last Updated: 2026-12-21
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -31,13 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 (Next release in progress)
-
-### Removed
-
-- Removed the unused public analytics `IStreamingJoin`, `HashJoin`, and
-  `IntervalJoin` surface, implementation, and focused test registration. No
-  production consumer under `src/` or `include/` was found; no compatibility
-  wrapper is retained.
 
 ### Added - Version-aligned Docker and WinGet release documentation
 

@@ -1305,6 +1305,89 @@ size_t misses = cache.misses();
 
 ---
 
+### 15.13.2 IStreamingJoin — HashJoin und IntervalJoin
+
+Das `IStreamingJoin`-Interface bietet zwei konkrete Streaming-Join-Strategien auf Basis des `ColumnBatch`-Datenmodells:
+
+#### HashJoin — Equi-Join auf Schlüsselspalten
+
+`HashJoin` baut eine Hash-Tabelle aus der "Build-Seite" (typischerweise die kleinere Dimension-Relation) und probt sie mit jedem "Probe-Batch".  Beide **Inner** und **Left-Outer** Join-Semantiken werden unterstützt.
+
+```cpp
+#include "analytics/streaming_join.h"
+
+themisdb::analytics::HashJoin join({
+    .join_keys    = {"user_id"},
+    .join_type    = themisdb::analytics::JoinType::Inner,
+    .build_select = {"user_id", "name"},
+    .probe_select = {"user_id", "event"},
+    .max_build_rows = 10'000'000,  // Sicherheitslimit
+});
+
+// Build-Phase (Dimensionstabelle einlesen)
+join.build(dimension_batches.begin(), dimension_batches.end());
+
+// Probe-Phase (Faktentabelle streamen)
+themisdb::analytics::ColumnBatch result = join.probe(fact_batch);
+```
+
+**Konfigurationsparameter HashJoin:**
+
+| Parameter | Beschreibung |
+|-----------|-------------|
+| `join_keys` | Spalten für den Equi-Join (composite keys möglich) |
+| `join_type` | `Inner` oder `LeftOuter` |
+| `build_select` | Spalten, die aus der Build-Seite in das Ergebnis übernommen werden |
+| `probe_select` | Spalten, die aus der Probe-Seite in das Ergebnis übernommen werden |
+| `max_build_rows` | Sicherheitslimit; bricht Build ab, wenn überschritten |
+
+#### IntervalJoin — Zeitbasierter Event-Join
+
+`IntervalJoin` verknüpft Rows zweier Streams, deren Ereigniszeit-Spalten innerhalb eines konfigurierbaren Zeitfensters `[probe_time - before_ms, probe_time + after_ms]` liegen.  Typischer Einsatz: CEP-Event-Korrelation (z.B. "Clicks" mit "Impressions" innerhalb ±5 Sekunden joinen).
+
+```cpp
+themisdb::analytics::IntervalJoin join({
+    .join_keys   = {"session_id"},
+    .time_column = "event_time_ms",
+    .before_ms   = 5000,   // 5 Sekunden vor dem Probe-Event
+    .after_ms    = 5000,   // 5 Sekunden nach dem Probe-Event
+    .slack_ms    = 100,    // Toleranz für Clock-Skew
+    .join_type   = themisdb::analytics::JoinType::Inner,
+});
+
+// Build-Events (linker Stream) einfügen
+join.addBuildEvent(left_batch);
+
+// Probe-Batch (rechter Stream) joinen
+themisdb::analytics::ColumnBatch result = join.probe(right_batch);
+```
+
+**Konfigurationsparameter IntervalJoin:**
+
+| Parameter | Standard | Beschreibung |
+|-----------|---------|-------------|
+| `join_keys` | — | Partitionierungsschlüssel |
+| `time_column` | — | Spaltenname mit Event-Zeit (ms) |
+| `before_ms` | 0 | Fenstergröße nach links |
+| `after_ms` | 0 | Fenstergröße nach rechts |
+| `slack_ms` | 0 | Toleranz für leichte Clock-Skews |
+| `join_type` | `Inner` | Join-Semantik |
+
+**Speicherverwaltung:** IntervalJoin nutzt LRU-Pruning, um veraltete Build-Events automatisch zu entfernen und den Speicherverbrauch zu begrenzen.
+
+#### Typische Streaming-Join-Pipeline
+
+```mermaid
+graph LR
+    S1[Stream: Clicks] -->|addBuildEvent| IJ[IntervalJoin]
+    S2[Stream: Impressions] -->|probe| IJ
+    IJ --> R[Result: Matched Pairs ±5s]
+```
+
+Abb. 15.13: IntervalJoin für Event-Korrelation zwischen zwei Streams
+
+---
+
 ## 15.14 Analytics-Modul — Erweiterte C++ API (v1.9)
 
 ### 15.14.1 OLAPEngine — GPU-beschleunigte OLAP-Abfragen

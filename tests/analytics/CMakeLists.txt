@@ -40,6 +40,12 @@ foreach(_src IN LISTS ANALYTICS_MODULE_TEST_SOURCES)
         )
     endif()
 
+    if(_stem STREQUAL "test_streaming_join")
+        list(APPEND _extra_sources
+            ${THEMIS_ROOT_DIR}/src/analytics/columnar_execution.cpp
+        )
+    endif()
+
     if(_stem STREQUAL "test_analytics_gap_closure")
         list(APPEND _extra_sources
             ${THEMIS_ROOT_DIR}/src/analytics/expert_system_engine.cpp

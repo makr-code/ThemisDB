@@ -3104,6 +3104,7 @@ Selected 2026-04-12/13 production items (target: v1.9.0 unless noted):
 | Module | Item |
 |--------|------|
 | cache | `RequestCoalescer` Singleflight (promise/shared_future inflight map, 14 tests RC-01…RC-14) |
+| analytics | `IStreamingJoin` / `HashJoin` / `IntervalJoin` (composite-key hash table, inner/left-outer, LRU pruning, 15 tests SJ-01…SJ-15) |
 | storage | `StreamingIngestManager` (ring-buffer + flush-thread, ≥1 M events/s), `ColumnarCache` (LRU + PinGuard RAII) |
 | timeseries | `TsStreamCursor` (lazy paginated iterator, page_size=4 096), `TSStore::putBatch` (zero-copy via single `WriteBatch`) |
 | temporal | `TemporalCompressor` LZ4 support |
@@ -3136,6 +3137,7 @@ Key features planned and partially shipped for v1.9.0:
 | Feature | Module | Status | Notes |
 |---------|--------|--------|-------|
 | `RequestCoalescer` Singleflight | cache | ✅ Shipped | promise/shared_future inflight map; 14 tests RC-01…RC-14 |
+| `IStreamingJoin` / `HashJoin` / `IntervalJoin` | analytics | ✅ Shipped | Composite-key hash table, inner/left-outer, LRU pruning; 15 tests SJ-01…SJ-15 |
 | `StreamingIngestManager` | storage | ✅ Shipped | Ring-buffer + flush-thread, ≥1 M events/s |
 | `ColumnarCache` | storage | ✅ Shipped | LRU + PinGuard RAII |
 | `TsStreamCursor` | timeseries | ✅ Shipped | Lazy paginated iterator, page_size=4 096 |

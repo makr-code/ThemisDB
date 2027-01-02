@@ -42,6 +42,7 @@ Security in analytics focuses on execution isolation, bounded runtime behavior u
 - Verified files:
   - src/analytics/cep_engine.cpp
   - src/analytics/streaming_window.cpp
+  - src/analytics/streaming_join.cpp
   - src/analytics/distributed_analytics.cpp
   - src/analytics/ml_serving.cpp
   - src/analytics/analytics_export.cpp

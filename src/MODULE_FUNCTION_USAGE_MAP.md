@@ -422,6 +422,7 @@ Diese Dokumentation zeigt für **jedes Modul in `src/`**:
 - `AqlPredicateFilter` -> _no external call-site detected (or indirect usage)_
 - `evaluate` -> src/analytics/cep_engine.cpp, src/analytics/forecasting.cpp, src/cache/cache_hit_rate_slo_monitor.cpp, src/governance/ccpa_rules.cpp
 - `isArrowAvailable` -> tests/exporters/test_arrow_ipc_exporter.cpp, tests/exporters/test_parquet_exporter.cpp
+- `resolveColumns` -> src/analytics/streaming_join.cpp
 - `exportWithArrow` -> _no external call-site detected (or indirect usage)_
 - `exportFallback` -> _no external call-site detected (or indirect usage)_
 - `augment` -> tests/exporters/test_data_augmentation.cpp
@@ -606,7 +607,7 @@ Diese Dokumentation zeigt für **jedes Modul in `src/`**:
 - `recordPattern` -> src/server/http_server.cpp, src/server/index_api_handler.cpp, tests/test_adaptive_index.cpp
 - `getPatterns` -> src/server/http_server.cpp, src/server/index_api_handler.cpp, src/transaction/deadlock_predictor.cpp, tests/test_adaptive_deadlock_prevention.cpp
 - `getTopPatterns` -> tests/test_adaptive_index.cpp
-- `makeKey` -> src/acceleration/vec_knn.cpp, src/auth/rate_limiter_backend.cpp, src/auth/redis_token_blacklist.cpp
+- `makeKey` -> src/acceleration/vec_knn.cpp, src/analytics/streaming_join.cpp, src/auth/rate_limiter_backend.cpp, src/auth/redis_token_blacklist.cpp
 - `getCurrentTimeMs` -> src/cache/adaptive_query_cache.cpp, src/cache/warmup.cpp, src/content/async_ingestion_worker.cpp, src/governance/policy_review.cpp
 
 ### Audit Focus
