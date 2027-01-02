@@ -132,6 +132,19 @@ public:
     // Probe phase — IStreamingJoin
     // -----------------------------------------------------------------------
 
+    /**
+     * @brief Materialize matches for the probe batch's logical rows.
+     * @param[in] probe Borrowed input; this call does not modify its columns.
+     * @return An owning, fully materialized batch containing probe projections
+     * and non-key build projections. Duplicate build keys fan out; unmatched
+     * left-outer rows contain null build values. Empty probes emit no rows.
+     * @throws std::invalid_argument if a required probe projection/key is absent.
+     * @details Keys distinguish ColumnValue types; strings are length-framed
+     * byte sequences, including embedded NUL and separator bytes. An empty
+     * build has no build schema, so left-outer output contains only probe
+     * columns until a nonempty build batch is accepted. No output bound or
+     * cancellation is provided. Callers must serialize build/probe/reset.
+     */
     ColumnBatch probe(const ColumnBatch& probe) override;
     void        reset() override;
     size_t      buildSideSize() const noexcept override { return build_row_count_; }
@@ -233,6 +246,24 @@ public:
     // Probe phase — IStreamingJoin
     // -----------------------------------------------------------------------
 
+    /**
+     * @brief Materialize typed-key matches in an inclusive event-time window.
+     * @param[in] probe Borrowed input with non-null Int64 timestamps; not modified.
+     * @return An owning, fully materialized batch. Each probe timestamp t
+     * matches build times in [t-before_ms, t+after_ms], saturating at int64
+     * extrema. Duplicate matches fan out; unmatched left-outer build fields
+     * are null. Empty probes return an empty batch without pruning.
+     * @throws std::invalid_argument if a required time/projection/key is absent;
+     * nonempty keyed probing before any nonempty build lacks the build key schema.
+     * @details Keys distinguish ColumnValue types and length-framed string
+     * bytes. Configure nonnegative before_ms, after_ms and slack_ms. After a
+     * nonempty batch, discard build times strictly below the saturating
+     * min(probe.ts)-before_ms-slack_ms cutoff. Out-of-order rows within that
+     * batch are matched before pruning; later calls cannot recover discarded
+     * rows. There is no global watermark, output bound or cancellation.
+     * Callers must serialize build/probe/reset; equal-time build match order
+     * is unspecified.
+     */
     ColumnBatch probe(const ColumnBatch& probe) override;
     void        reset() override;
     size_t      buildSideSize() const noexcept override;

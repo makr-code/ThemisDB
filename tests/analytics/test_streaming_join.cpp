@@ -2,7 +2,7 @@
  * @file test_streaming_join.cpp
  * @brief Focused unit tests for analytics::HashJoin and analytics::IntervalJoin.
  *
- * Test IDs: SJ-01 … SJ-15
+ * Includes deterministic exact-row edge and high-cardinality regressions.
  */
 
 #include <gtest/gtest.h>
@@ -10,7 +10,10 @@
 #include "analytics/columnar_execution.h"
 
 #include <memory>
+#include <algorithm>
+#include <limits>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace themisdb::analytics;
@@ -366,4 +369,373 @@ TEST(StreamingJoinTest, SJ15_HashJoinSelectProjection) {
         }
     }
     EXPECT_EQ(id_count, 1u);
+}
+
+namespace {
+
+using Rows = std::vector<std::vector<ColumnValue>>;
+
+// The constructor argument is not a logical row count once the first column
+// is added. Reserve storage independently and never append padding rows.
+ColumnBatch eventBatch(
+    const std::vector<std::tuple<int64_t, int64_t, std::string>>& rows,
+    const std::string& value_name, size_t capacity = 1024) {
+    ColumnBatch batch(capacity);
+    auto id = std::make_shared<Column>("id", ColumnType::Int64);
+    auto ts = std::make_shared<Column>("ts", ColumnType::Int64);
+    auto value = std::make_shared<Column>(value_name, ColumnType::String);
+    id->reserve(capacity);
+    ts->reserve(capacity);
+    value->reserve(capacity);
+    for (const auto& [key, time, text] : rows) {
+        id->appendInt64(key);
+        ts->appendInt64(time);
+        value->appendString(text);
+    }
+    batch.addColumn(id);
+    batch.addColumn(ts);
+    batch.addColumn(value);
+    EXPECT_EQ(batch.rowCount(), rows.size());
+    return batch;
+}
+
+void expectRows(const ColumnBatch& batch, const std::vector<std::string>& names,
+                Rows expected, bool unordered = false) {
+    ASSERT_EQ(batch.columnCount(), names.size());
+    ASSERT_EQ(batch.rowCount(), expected.size());
+    Rows actual(batch.rowCount());
+    for (size_t c = 0; c < names.size(); ++c) {
+        auto column = batch.getColumnAt(c);
+        ASSERT_NE(column, nullptr);
+        ASSERT_EQ(column->name(), names[c]);
+        ASSERT_EQ(column->size(), batch.rowCount());
+        for (size_t r = 0; r < batch.rowCount(); ++r) {
+            actual[r].push_back(column->get(r));
+        }
+    }
+    // Interval ties have no stable build order; compare full-row multisets,
+    // preserving multiplicity rather than comparing independent columns.
+    if (unordered) {
+        for (const auto& row : expected) {
+            auto it = std::find(actual.begin(), actual.end(), row);
+            ASSERT_NE(it, actual.end());
+            actual.erase(it);
+        }
+        EXPECT_TRUE(actual.empty());
+        return;
+    }
+    EXPECT_EQ(actual, expected);
+}
+
+IntervalJoin::Config intervalConfig(JoinType type = JoinType::Inner) {
+    IntervalJoin::Config cfg;
+    cfg.join_keys = {"id"};
+    cfg.time_column = "ts";
+    cfg.before_ms = 10;
+    cfg.after_ms = 10;
+    cfg.join_type = type;
+    cfg.build_select = {"id", "build_value"};
+    return cfg;
+}
+
+HashJoin::Config hashConfig(JoinType type = JoinType::Inner) {
+    HashJoin::Config cfg;
+    cfg.join_keys = {"id"};
+    cfg.join_type = type;
+    cfg.build_select = {"id", "build_value"};
+    return cfg;
+}
+
+const std::vector<std::string> eventOutput = {"id", "ts", "probe_value", "build_value"};
+
+} // namespace
+
+TEST(StreamingJoinTest, PartialCapacityDuplicateFanoutExactRows) {
+    HashJoin hash(hashConfig(JoinType::LeftOuter));
+    IntervalJoin interval(intervalConfig(JoinType::LeftOuter));
+    const auto first = eventBatch({{7, 100, "a"}, {7, 100, "b"}}, "build_value");
+    const auto second = eventBatch({{7, 105, "c"}, {8, 100, "d"}}, "build_value", 4096);
+    ASSERT_TRUE(hash.addBuildBatch(first));
+    ASSERT_TRUE(hash.addBuildBatch(second));
+    interval.addBuildBatch(first);
+    interval.addBuildBatch(second);
+    const auto probe = eventBatch({{7, 100, "p"}, {9, 100, "missing"}, {7, 105, "q"}},
+                                  "probe_value", 8192);
+    const Rows expected = {
+        {int64_t{7}, int64_t{100}, std::string{"p"}, std::string{"a"}},
+        {int64_t{7}, int64_t{100}, std::string{"p"}, std::string{"b"}},
+        {int64_t{7}, int64_t{100}, std::string{"p"}, std::string{"c"}},
+        {int64_t{9}, int64_t{100}, std::string{"missing"}, nullptr},
+        {int64_t{7}, int64_t{105}, std::string{"q"}, std::string{"a"}},
+        {int64_t{7}, int64_t{105}, std::string{"q"}, std::string{"b"}},
+        {int64_t{7}, int64_t{105}, std::string{"q"}, std::string{"c"}},
+    };
+    EXPECT_EQ(hash.buildSideSize(), 4u);
+    EXPECT_EQ(interval.buildSideSize(), 4u);
+    expectRows(hash.probe(probe), eventOutput, expected);
+    expectRows(interval.probe(probe), eventOutput, expected, true);
+}
+
+TEST(StreamingJoinTest, EmptyPartialCapacityBuildAndProbe) {
+    const auto empty_build = eventBatch({}, "build_value", 8192);
+    const auto empty_probe = eventBatch({}, "probe_value", 8192);
+    const auto probe = eventBatch({{1, 100, "p"}}, "probe_value");
+    for (auto type : {JoinType::Inner, JoinType::LeftOuter}) {
+        HashJoin hash(hashConfig(type));
+        IntervalJoin interval(intervalConfig(type));
+        ASSERT_TRUE(hash.addBuildBatch(empty_build));
+        interval.addBuildBatch(empty_build);
+        EXPECT_EQ(hash.probe(empty_probe).rowCount(), 0u);
+        EXPECT_EQ(interval.probe(empty_probe).rowCount(), 0u);
+        // Empty builds do not initialize a schema. With no keys an interval
+        // join can probe it; keyed interval probes currently reject it.
+        EXPECT_THROW(interval.probe(probe), std::invalid_argument);
+        expectRows(hash.probe(probe), {"id", "ts", "probe_value"},
+                   type == JoinType::Inner ? Rows{} :
+                   Rows{{int64_t{1}, int64_t{100}, std::string{"p"}}});
+        auto cfg = intervalConfig(type);
+        cfg.join_keys.clear();
+        IntervalJoin unkeyed(cfg);
+        unkeyed.addBuildBatch(empty_build);
+        if (type == JoinType::LeftOuter) {
+            expectRows(unkeyed.probe(probe), {"id", "ts", "probe_value"},
+                       {{int64_t{1}, int64_t{100}, std::string{"p"}}});
+        } else {
+            EXPECT_EQ(unkeyed.probe(probe).rowCount(), 0u);
+        }
+        const auto build = eventBatch({{1, 100, "b"}}, "build_value");
+        ASSERT_TRUE(hash.addBuildBatch(build));
+        interval.addBuildBatch(build);
+        EXPECT_EQ(hash.probe(empty_probe).rowCount(), 0u);
+        EXPECT_EQ(interval.probe(empty_probe).rowCount(), 0u);
+        EXPECT_EQ(hash.buildSideSize(), 1u);
+        EXPECT_EQ(interval.buildSideSize(), 1u);
+        const Rows expected{{int64_t{1}, int64_t{100}, std::string{"p"}, std::string{"b"}}};
+        expectRows(hash.probe(probe), eventOutput, expected);
+        expectRows(interval.probe(probe), eventOutput, expected);
+    }
+}
+
+TEST(StreamingJoinTest, IntervalOutOfOrderAndLateProbesUseBatchMinimumPruning) {
+    auto cfg = intervalConfig(JoinType::LeftOuter);
+    cfg.slack_ms = 5;
+    IntervalJoin join(cfg);
+    join.addBuildBatch(eventBatch({{1, 120, "future"}, {1, 85, "slack"},
+                                  {1, 100, "present"}, {1, 84, "expired"}}, "build_value"));
+    expectRows(join.probe(eventBatch({{1, 120, "new"}, {1, 100, "old"}}, "probe_value")),
+               eventOutput, {
+                   {int64_t{1}, int64_t{120}, std::string{"new"}, std::string{"future"}},
+                   {int64_t{1}, int64_t{100}, std::string{"old"}, std::string{"present"}},
+               });
+    // Pruning occurs AFTER the whole batch, using min(probe.ts)-before-slack.
+    // The cutoff is inclusive: 85 survives, 84 is discarded.
+    EXPECT_EQ(join.buildSideSize(), 3u);
+    expectRows(join.probe(eventBatch({{1, 85, "late"}}, "probe_value")), eventOutput,
+               {{int64_t{1}, int64_t{85}, std::string{"late"}, std::string{"slack"}}});
+    expectRows(join.probe(eventBatch({{1, 200, "advance"}}, "probe_value")), eventOutput,
+               {{int64_t{1}, int64_t{200}, std::string{"advance"}, nullptr}});
+    EXPECT_EQ(join.buildSideSize(), 0u);
+    // A later call cannot recover discarded build rows; there is no global
+    // watermark or late-probe rejection in this existing component contract.
+    expectRows(join.probe(eventBatch({{1, 100, "too_late"}}, "probe_value")), eventOutput,
+               {{int64_t{1}, int64_t{100}, std::string{"too_late"}, nullptr}});
+}
+
+TEST(StreamingJoinTest, IntervalTimestampInt64ExtremaSaturateAndPrune) {
+    constexpr auto lo = std::numeric_limits<int64_t>::min();
+    constexpr auto hi = std::numeric_limits<int64_t>::max();
+    auto cfg = intervalConfig();
+    cfg.slack_ms = hi;
+    IntervalJoin join(cfg);
+    join.addBuildBatch(eventBatch({{1, lo, "min"}, {1, lo + 10, "min_edge"},
+                                  {2, hi - 10, "max_edge"}, {2, hi, "max"}},
+                                 "build_value"));
+    expectRows(join.probe(eventBatch({{2, hi, "high"}, {1, lo, "low"}}, "probe_value")),
+               eventOutput, {
+                   {int64_t{2}, hi, std::string{"high"}, std::string{"max_edge"}},
+                   {int64_t{2}, hi, std::string{"high"}, std::string{"max"}},
+                   {int64_t{1}, lo, std::string{"low"}, std::string{"min"}},
+                   {int64_t{1}, lo, std::string{"low"}, std::string{"min_edge"}},
+               });
+    EXPECT_EQ(join.buildSideSize(), 4u); // saturated retention cutoff at MIN
+
+    cfg.slack_ms = 0;
+    IntervalJoin max_only(cfg);
+    max_only.addBuildBatch(eventBatch({{2, hi - 11, "expired"}, {2, hi - 10, "edge"},
+                                      {2, hi, "max"}}, "build_value"));
+    expectRows(max_only.probe(eventBatch({{2, hi, "p"}}, "probe_value")), eventOutput,
+               {{int64_t{2}, hi, std::string{"p"}, std::string{"edge"}},
+                {int64_t{2}, hi, std::string{"p"}, std::string{"max"}}});
+    EXPECT_EQ(max_only.buildSideSize(), 2u); // MAX is a timestamp, not a sentinel
+
+    cfg.before_ms = hi;
+    cfg.after_ms = hi;
+    cfg.slack_ms = hi;
+    IntervalJoin wide(cfg);
+    wide.addBuildBatch(eventBatch({{1, lo, "min"}, {1, -1, "negative"},
+                                  {1, 0, "zero"}, {1, hi, "max"}}, "build_value"));
+    expectRows(wide.probe(eventBatch({{1, 0, "p"}}, "probe_value")), eventOutput,
+               {{int64_t{1}, int64_t{0}, std::string{"p"}, std::string{"negative"}},
+                {int64_t{1}, int64_t{0}, std::string{"p"}, std::string{"zero"}},
+                {int64_t{1}, int64_t{0}, std::string{"p"}, std::string{"max"}}});
+    EXPECT_EQ(wide.buildSideSize(), 4u);
+}
+
+TEST(StreamingJoinTest, CompositeKeysEmbeddedDelimitersAndNullBytesDoNotCollide) {
+    const std::string boundary("\x01\xff" "S", 3);
+    const std::string nul("x\0y", 3);
+    auto make = [&](const std::string& payload) {
+        ColumnBatch batch(2048);
+        auto a = std::make_shared<Column>("a", ColumnType::String);
+        auto b = std::make_shared<Column>("b", ColumnType::String);
+        auto ts = std::make_shared<Column>("ts", ColumnType::Int64);
+        auto value = std::make_shared<Column>(payload, ColumnType::String);
+        const std::vector<std::pair<std::string, std::string>> keys{
+            {"a" + boundary + "b", "c"}, {"a", "b" + boundary + "c"},
+            {nul, "z"}, {"x", std::string("\0yz", 3)}};
+        for (size_t i = 0; i < keys.size(); ++i) {
+            a->appendString(keys[i].first);
+            b->appendString(keys[i].second);
+            ts->appendInt64(100);
+            value->appendString(payload + std::to_string(i));
+        }
+        batch.addColumn(a); batch.addColumn(b); batch.addColumn(ts); batch.addColumn(value);
+        return batch;
+    };
+    HashJoin::Config hc;
+    hc.join_keys = {"a", "b"};
+    hc.build_select = {"a", "b", "build_value"};
+    auto ic = intervalConfig();
+    ic.join_keys = {"a", "b"};
+    ic.build_select = hc.build_select;
+    HashJoin hash(hc);
+    IntervalJoin interval(ic);
+    const auto build = make("build_value");
+    const auto probe = make("probe_value");
+    ASSERT_TRUE(hash.addBuildBatch(build));
+    interval.addBuildBatch(build);
+    Rows expected;
+    for (size_t i = 0; i < probe.rowCount(); ++i) {
+        expected.push_back({probe.getColumn("a")->get(i), probe.getColumn("b")->get(i),
+                            int64_t{100}, std::string{"probe_value"} + std::to_string(i),
+                            std::string{"build_value"} + std::to_string(i)});
+    }
+    expectRows(hash.probe(probe), {"a", "b", "ts", "probe_value", "build_value"}, expected);
+    expectRows(interval.probe(probe), {"a", "b", "ts", "probe_value", "build_value"}, expected, true);
+}
+
+TEST(StreamingJoinTest, JoinKeysKeepNumericTypesDistinct) {
+    auto make = [](ColumnType type, const std::string& payload) {
+        ColumnBatch batch(1024);
+        auto key = std::make_shared<Column>("id", type);
+        if (type == ColumnType::Int64) key->appendInt64(1);
+        else key->appendDouble(1.0);
+        auto ts = std::make_shared<Column>("ts", ColumnType::Int64);
+        ts->appendInt64(100);
+        auto value = std::make_shared<Column>(payload, ColumnType::String);
+        value->appendString(payload);
+        batch.addColumn(key); batch.addColumn(ts); batch.addColumn(value);
+        return batch;
+    };
+    HashJoin hash(hashConfig(JoinType::LeftOuter));
+    IntervalJoin interval(intervalConfig(JoinType::LeftOuter));
+    const auto build = make(ColumnType::Int64, "build_value");
+    ASSERT_TRUE(hash.addBuildBatch(build));
+    interval.addBuildBatch(build);
+    const auto probe = make(ColumnType::Double, "probe_value");
+    const Rows expected{{1.0, int64_t{100}, std::string{"probe_value"}, nullptr}};
+    expectRows(hash.probe(probe), eventOutput, expected);
+    expectRows(interval.probe(probe), eventOutput, expected);
+}
+
+TEST(StreamingJoinTest, HighCardinalityMultiBatchStateExactRows) {
+    constexpr int64_t keys = 16384;
+    constexpr int64_t chunk = 257; // partial final batch, deliberately not a divisor
+    HashJoin hash(hashConfig());
+    auto cfg = intervalConfig();
+    cfg.before_ms = 0;
+    cfg.after_ms = 0;
+    IntervalJoin interval(cfg);
+    for (int64_t begin = 0; begin < keys; begin += chunk) {
+        std::vector<std::tuple<int64_t, int64_t, std::string>> rows;
+        for (int64_t k = begin; k < std::min(keys, begin + chunk); ++k) {
+            rows.emplace_back(k, k, "b" + std::to_string(k));
+        }
+        const auto batch = eventBatch(rows, "build_value");
+        ASSERT_TRUE(hash.addBuildBatch(batch));
+        interval.addBuildBatch(batch);
+    }
+    EXPECT_EQ(hash.buildSideSize(), static_cast<size_t>(keys));
+    EXPECT_EQ(interval.buildSideSize(), static_cast<size_t>(keys));
+    std::vector<std::tuple<int64_t, int64_t, std::string>> probes;
+    Rows expected;
+    for (int64_t i = 0; i < keys; ++i) {
+        const int64_t k = (i * 8191) % keys; // deterministic permutation
+        const auto p = "p" + std::to_string(k);
+        probes.emplace_back(k, k, p);
+        expected.push_back({k, k, p, "b" + std::to_string(k)});
+    }
+    const auto probe = eventBatch(probes, "probe_value", 32768);
+    expectRows(hash.probe(probe), eventOutput, expected);
+    expectRows(interval.probe(probe), eventOutput, expected);
+    EXPECT_EQ(hash.buildSideSize(), static_cast<size_t>(keys));
+    EXPECT_EQ(interval.buildSideSize(), static_cast<size_t>(keys));
+}
+
+TEST(StreamingJoinTest, HotKeyFanoutStressExactRows) {
+    constexpr int64_t duplicates = 128;
+    constexpr int64_t probe_count = 64;
+    HashJoin hash(hashConfig(JoinType::LeftOuter));
+    auto cfg = intervalConfig(JoinType::LeftOuter);
+    cfg.before_ms = duplicates;
+    cfg.after_ms = duplicates;
+    IntervalJoin interval(cfg);
+    // Distinct increasing times establish interval output order without
+    // depending on the unstable ordering of equal-timestamp build rows.
+    std::vector<std::tuple<int64_t, int64_t, std::string>> builds;
+    for (int64_t i = 0; i < duplicates; ++i) {
+        builds.emplace_back(1, i, "hot" + std::to_string(i));
+    }
+    builds.emplace_back(2, 64, "cold");
+    const auto build = eventBatch(builds, "build_value");
+    ASSERT_TRUE(hash.addBuildBatch(build));
+    interval.addBuildBatch(build);
+    std::vector<std::tuple<int64_t, int64_t, std::string>> probes;
+    Rows expected;
+    for (int64_t p = 0; p < probe_count; ++p) {
+        const auto value = "p" + std::to_string(p);
+        probes.emplace_back(1, 64, value);
+        for (int64_t b = 0; b < duplicates; ++b) {
+            expected.push_back({int64_t{1}, int64_t{64}, value, "hot" + std::to_string(b)});
+        }
+    }
+    probes.emplace_back(2, 64, "cold_probe");
+    probes.emplace_back(3, 64, "missing");
+    expected.push_back({int64_t{2}, int64_t{64}, std::string{"cold_probe"}, std::string{"cold"}});
+    expected.push_back({int64_t{3}, int64_t{64}, std::string{"missing"}, nullptr});
+    const auto probe = eventBatch(probes, "probe_value");
+    expectRows(hash.probe(probe), eventOutput, expected);
+    expectRows(interval.probe(probe), eventOutput, expected);
+    EXPECT_EQ(hash.buildSideSize(), 129u);
+    EXPECT_EQ(interval.buildSideSize(), 129u);
+}
+
+TEST(StreamingJoinTest, HashRowCapPartiallyAcceptsBatchWithoutPaddingOrRollback) {
+    auto cfg = hashConfig();
+    cfg.max_build_rows = 3;
+    HashJoin join(cfg);
+    ASSERT_TRUE(join.addBuildBatch(eventBatch({{1, 100, "a"}}, "build_value")));
+    EXPECT_FALSE(join.addBuildBatch(eventBatch({{2, 100, "b"}, {2, 100, "c"},
+                                               {3, 100, "rejected"}}, "build_value")));
+    EXPECT_EQ(join.buildSideSize(), 3u);
+    // Existing row-cap semantics accept the available prefix; retrying the
+    // batch at capacity does not insert another copy.
+    EXPECT_FALSE(join.addBuildBatch(eventBatch({{2, 100, "b"}}, "build_value")));
+    ASSERT_TRUE(join.addBuildBatch(eventBatch({}, "build_value")));
+    expectRows(join.probe(eventBatch({{2, 100, "p"}, {3, 100, "missing"},
+                                     {1, 100, "q"}}, "probe_value")), eventOutput,
+               {{int64_t{2}, int64_t{100}, std::string{"p"}, std::string{"b"}},
+                {int64_t{2}, int64_t{100}, std::string{"p"}, std::string{"c"}},
+                {int64_t{1}, int64_t{100}, std::string{"q"}, std::string{"a"}}});
+    EXPECT_EQ(join.buildSideSize(), 3u);
 }

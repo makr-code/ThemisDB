@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-30"
+Last Updated: "2027-01-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -113,9 +113,13 @@ returning. It scans timestamp candidates before filtering join keys. These
 contracts leave memory, output fan-out, key skew, and out-of-order probe
 behavior unbounded or underspecified.
 
-The existing [streaming roadmap](ROADMAP.md#in-progress) owns the bounded
-consumer/API decision and the missing limits, event-time, overflow, and
-benchmark evidence. If no supported consumer exists, assess removing this
+The [API contract](API.md#streaming-join-bounds-and-event-time-contract)
+documents length-framed string keys and saturated interval/retention arithmetic.
+Issue #9454 adds deterministic component fixtures and direct build/probe
+benchmarks; this is not production consumer wiring or release-performance
+evidence. The existing [streaming roadmap](ROADMAP.md#in-progress) owns the
+bounded consumer/API decision, missing limits, and input/event-time policy.
+If no supported consumer exists, assess removing this
 unused public surface rather than adding a pass-through wrapper or retaining
 an unneeded compatibility path.
 
