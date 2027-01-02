@@ -73,6 +73,9 @@ Status: Active
   `EmbeddedLLM::Config` carries the exact digest-pinned placement request used
   by TinyLlama. Placement admission remains strict and is not reconstructed
   internally from partial convenience settings.
+- The RAG embedding-version and tenant-isolation reusable CMake gates install
+  oneTBB explicitly. Diagnostic LLM-enabled profiles fail configure rather than
+  relying on an implicit developer dependency set.
 
 ## CI/CD topology audit (2026-12-21)
 

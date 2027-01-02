@@ -814,7 +814,7 @@
       },
       "isolation_tests": {
         "class": "error-issue",
-        "signature": "84917ae822f83678"
+        "signature": "40bec0e3ece88df0"
       },
       "run-summary": {
         "class": "info-summary",
@@ -836,7 +836,7 @@
       },
       "reindex_decision_tests": {
         "class": "error-issue",
-        "signature": "30fb718d58d74da4"
+        "signature": "c601e90a44f34c18"
       },
       "run-summary": {
         "class": "info-summary",

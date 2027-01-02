@@ -452,6 +452,13 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("tbb", ensure_deps["run"])
         self.assertIn("$hasTbb", ensure_deps["run"])
 
+        for name, job in (
+            ("gate-pr-rag-version.yml", "reindex_decision_tests"),
+            ("gate-pr-rag-security.yml", "isolation_tests"),
+        ):
+            reusable = load_workflow(name)["jobs"][job]["with"]
+            self.assertIn("libtbb-dev", reusable["setup_command"])
+
     def test_scheduled_coverage_push_failures_are_visible(self) -> None:
         workflow = load_workflow("coverage-report-nightly.yml")
         step = next(
