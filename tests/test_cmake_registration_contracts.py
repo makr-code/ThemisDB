@@ -257,6 +257,14 @@ class CMakeRegistrationContracts(unittest.TestCase):
             embedded,
         )
 
+        cmake_root = (ROOT / "cmake" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "add_library(yaml-cpp::yaml-cpp ALIAS yaml-cpp)",
+            cmake_root,
+        )
+
     def test_docs_assistant_aql_integration_is_owned_by_llm_core(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(
             encoding="utf-8"

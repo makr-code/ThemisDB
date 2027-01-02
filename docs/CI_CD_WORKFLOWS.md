@@ -125,6 +125,9 @@ The RAG embedding-version and tenant-isolation reusable CMake gates now install
 oneTBB explicitly because their diagnostic CMake profiles enable LLM by
 default. Specialized lanes must declare every strict dependency; enabling a
 module through profile defaults is not an implicit system-package contract.
+Their Ubuntu yaml-cpp CONFIG package may export the historical `yaml-cpp`
+target, so CMake normalizes it to the canonical `yaml-cpp::yaml-cpp` target
+before Agent Skills is admitted.
 
 Downstream publication workflows target named protected Environments and the
 reusable approval policy is designed to query the selected Environment before

@@ -76,6 +76,8 @@ Status: Active
 - The RAG embedding-version and tenant-isolation reusable CMake gates install
   oneTBB explicitly. Diagnostic LLM-enabled profiles fail configure rather than
   relying on an implicit developer dependency set.
+- System yaml-cpp CONFIG packages that export `yaml-cpp` are normalized to the
+  canonical `yaml-cpp::yaml-cpp` target before Agent Skills validation.
 
 ## CI/CD topology audit (2026-12-21)
 
