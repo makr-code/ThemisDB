@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2027-01-01"
+Last Updated: "2027-01-02"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -831,7 +831,10 @@ new execution features.
     - `test_streaming_window.cpp` exercises 128 successive tumbling windows with skew, bounded disorder, key and record rejection, late drops, and renewed capacity; a separate session fixture checks hot/cold partition results at the record limit. Both assert exact output and counters. Source-direct execution passed; production-linked CTest and representative-hardware performance evidence remain separate.
   - [ ] Publish observed throughput, memory high-water mark, dropped/late counts, and p95/p99 flush latency per workload in the representative-hardware evidence bundle (Target: v2.5.0).
   - [ ] Document that current window state is process-local and define requirements for persistence/recovery without claiming checkpoint support (Target: v2.5.0).
-  - [ ] Resolve the in-tree consumer status of `IStreamingJoin`, `HashJoin`, and `IntervalJoin`; perform a bounded public/external consumer check, then either add direct typed production composition or remove the unused public surface, implementations, tests, and stale references without a compatibility wrapper (Target: v2.5.0).
+  - [?] Resolve the in-tree consumer status of `IStreamingJoin`, `HashJoin`, and `IntervalJoin`; perform a bounded public/external consumer check, then either add direct typed production composition or remove the unused public surface, implementations, tests, and stale references without a compatibility wrapper (Target: v2.5.0).
+    - [x] Confirmed that `src/` and `include/` contain no production caller of these exact analytics types; their unrelated `HashJoin` enum references belong to other modules.
+    - [?] Bounded GitHub code-search and issue-comment requests were attempted with queries for `analytics/streaming_join.h`, `IStreamingJoin`, and the qualified analytics join types, but every request returned HTTP 403 `Blocked by DNS monitoring proxy`; a public-search fallback could not resolve DNS. This is not evidence that external consumers are absent.
+    - Human-owned follow-up: a maintainer must run a dated public GitHub or equivalent code-index search for those identifiers, inspect issue #9424 comments, and attach matching repository names or a documented zero-result query log. Keep the v2.5 public API in place until that evidence is available because deletion would be a breaking change without a completed consumer check.
   - [ ] If retained, define byte/row/output bounds and explicit failure semantics for both joins; make `HashJoin::addBuildBatch()` atomic or expose accepted-row progress; validate interval types/ranges with checked timestamp arithmetic; specify late/out-of-order probes, pruning, and key-skew behavior (Target: v2.5.0).
   - [ ] Add deterministic `HashJoin`/`IntervalJoin` correctness and stress fixtures for partial-capacity batches, duplicate-key fan-out, empty/late/out-of-order probes, timestamp extrema, key collisions, and high-cardinality build state; add direct benchmark cases before claiming join performance (Target: v2.5.0).
 - **Dependencies:** Wave 2.5-A benchmark fixtures and profile access; existing window limits/statistics in `streaming_window.h`; public consumer and query-owner decision for the join APIs.
