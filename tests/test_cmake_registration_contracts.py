@@ -284,10 +284,27 @@ class CMakeRegistrationContracts(unittest.TestCase):
                         )
                         if fixed:
                             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
                             subprocess.run([str(build / "demo")], check=True)
                         else:
                             self.assertNotEqual(result.returncode, 0)
                             self.assertIn("undefined reference", result.stdout + result.stderr)
+
+    def test_removed_analytics_streaming_join_has_no_registration(self):
+        removed_paths = (
+            ROOT / "include" / "analytics" / "streaming_join.h",
+            ROOT / "src" / "analytics" / "streaming_join.cpp",
+            ROOT / "tests" / "analytics" / "test_streaming_join.cpp",
+        )
+        for path in removed_paths:
+            self.assertFalse(path.exists(), str(path))
+
+        for cmake_file in (
+            ROOT / "tests" / "CMakeLists.txt",
+            ROOT / "tests" / "analytics" / "CMakeLists.txt",
+        ):
+            contents = cmake_file.read_text(encoding="utf-8")
+            self.assertNotIn("streaming_join", contents, str(cmake_file))
 
     def test_optional_openmp_dependency_is_quiet_when_unavailable(self):
         dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")

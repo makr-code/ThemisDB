@@ -4686,12 +4686,6 @@
 
 ---
 
-### `include/analytics/streaming_join.h` (v0.0.10)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
-
----
-
 ### `include/analytics/streaming_window.h` (v0.0.32)
 
 **Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
@@ -16074,12 +16068,6 @@
 
 ---
 
-### `src/analytics/streaming_join.cpp` (v0.0.10)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
-
----
-
 ### `src/analytics/streaming_window.cpp` (v0.0.32)
 
 **Maturity Level:** 🟡 RELEASE-CANDIDATE (68.0/100)
@@ -26285,12 +26273,6 @@
 
 **🔒 HARDCODED** (1 occurrences):
   - Line 5: `* via the public API.  For methods that require a live DB, a temporary`
-
----
-
-### `tests/analytics/test_streaming_join.cpp` (v0.0.10)
-
-**Maturity Level:** 🟢 PRODUCTION-READY (100.0/100)
 
 ---
 
